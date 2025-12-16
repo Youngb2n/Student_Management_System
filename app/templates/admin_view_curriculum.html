@@ -149,10 +149,15 @@ document.addEventListener('DOMContentLoaded', () => {
     "min_expo","min_competition","min_etc",
   ];
 
-  // 메인(교육과정 목록)
+  // 액션 버튼 렌더러
   function actionFormatter(cell){
-    const row = cell.getRow().getData();
-    return `<button class="btn small" data-cur-detail="${row.id}">상세</button>`;
+    const id = cell.getRow().getData().id;
+    return `
+      <div style="display:flex; justify-content:center; gap:.5rem;">
+        <button class="btn small" data-biz-detail="${id}">상세</button>
+        <button class="btn small" data-biz-edit="${id}">수정</button>
+      </div>
+    `;
   }
 
   curTable = new Tabulator("#cur-table", {
@@ -165,26 +170,25 @@ document.addEventListener('DOMContentLoaded', () => {
     ajaxConfig: "POST",
     ajaxContentType: "form",
     columns: [
-      { title:"액션", field:"id", width:110, hozAlign:"center", formatter:actionFormatter, headerSort:false },
-      { title:"유형", field:"program_type", headerFilter:"input" },
+      { title:"액션", field:"id", width:140, formatter:actionFormatter, headerSort:false },
+
       { title:"과정명", field:"course_name", headerFilter:"input" },
-      { title:"학위/학과", field:"degree_department", headerFilter:"input" },
-      { title:"개설", field:"open", hozAlign:"center", headerFilter:"input" },
-      { title:"폐지", field:"close", hozAlign:"center", headerFilter:"input" },
+
+      { title:"학위구분", field:"degree_type", headerFilter:"input", width:100 },
+      { title:"학과구분", field:"department_type", headerFilter:"input" },
+
+      { title:"개설연도", field:"open_year", hozAlign:"center", width:100 },
+      { title:"개설학기", field:"open_semester", hozAlign:"center", width:100 },
+
+      { title:"폐지연도", field:"close_year", hozAlign:"center", width:100 },
+      { title:"폐지학기", field:"close_semester", hozAlign:"center", width:100 },
+
       { title:"소속사업", field:"business_name", headerFilter:"input" },
-      { title:"학생수", field:"student_count", hozAlign:"right", headerFilter:"number" },
-      { title:"비교과매핑", field:"program_count", hozAlign:"right", headerFilter:"number" },
+
+      { title:"학생수", field:"student_count", hozAlign:"right" },
+
       { title:"수정일", field:"updated_at", headerFilter:"input" },
     ],
-    rowFormatter(row){
-      const el = row.getElement();
-      el.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-cur-detail]');
-        if (btn){
-          openDetail(Number(btn.getAttribute('data-cur-detail')));
-        }
-      });
-    },
     paginationCounter: "rows",
   });
 
@@ -193,7 +197,27 @@ document.addEventListener('DOMContentLoaded', () => {
     curTable.setPage(1);
   });
   BTN_REFRESH.addEventListener('click', () => curTable.replaceData());
+  // 액션 버튼 클릭 처리 (student 테이블 방식)
+  document
+    .getElementById("cur-table")
+    .addEventListener("click", (e) => {
 
+      const detailBtn = e.target.closest("[data-biz-detail]");
+      if (detailBtn) {
+        e.stopPropagation();
+        const id = Number(detailBtn.dataset.bizDetail);
+        openDetail(id);
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-biz-edit]");
+      if (editBtn) {
+        e.stopPropagation();
+        const id = Number(editBtn.dataset.bizEdit);
+        window.location.href = `/admin/register/curriculum?edit_id=${id}`;
+        return;
+      }
+    });
   // 상세 모달
   async function openDetail(curId){
     currentCurId = curId;
@@ -230,11 +254,13 @@ document.addEventListener('DOMContentLoaded', () => {
       ].filter(Boolean).join(' • ');
 
       OV.innerHTML = `
-        <div>유형: <b>${d.program_type || '-'}</b></div>
         <div>과정명: <b>${d.course_name || '-'}</b></div>
-        <div>학위/학과: <b>${(d.degree_type||'-')}/${(d.department_type||'-')}</b></div>
-        <div>개설: <b>${d.open_year || '-'} ${d.open_semester || ''}</b></div>
-        <div>폐지: <b>${d.close_year || '-'} ${d.close_semester || ''}</b></div>
+        <div>학위구분: <b>${(d.degree_type||'-')}</b></div>
+        <div>학과구분: <b>${(d.department_type||'-')}</b></div>
+        <div>개설연도: <b>${d.open_year || '-'}</b></div>
+        <div>개설학기: <b>${d.open_semester || ''}</b></div>
+        <div>폐지연도: <b>${d.close_year || '-'}</b></div>
+        <div>폐지학기: <b>${d.close_semester || ''}</b></div>
         <div>소속 사업: <b>${d.business_name || '-'}</b></div>
         <div>학생수: <b>${d.student_count ?? 0}</b></div>
         <div>비교과 매핑 수: <b>${d.program_count ?? 0}</b></div>
@@ -345,11 +371,10 @@ document.addEventListener('DOMContentLoaded', () => {
       { title:"학번", field:"student_no", headerFilter:"input", width:120 },
       { title:"이름", field:"name", headerFilter:"input", width:120 },
       { title:"상태", field:"status", hozAlign:"center", width:110 },
-      { title:"시작연도", field:"joined_year", hozAlign:"center", width:120 },
-      { title:"시작학기", field:"joined_term", hozAlign:"center", width:120 },
+      { title:"등록연도", field:"joined_year", hozAlign:"center", width:120 },
+      { title:"등록학기", field:"joined_term", hozAlign:"center", width:120 },
       { title:"종료연도", field:"completed_year", hozAlign:"center", width:120 },
       { title:"종료학기", field:"completed_term", hozAlign:"center", width:120 },
-
       { title:"요건코드", field:"requirement_code", headerFilter:"input", width:130 },
       {
         title:"교과학점", field:"course_total_credit", hozAlign:"right", width:130,
@@ -488,13 +513,23 @@ document.addEventListener('DOMContentLoaded', () => {
         ajaxConfig: "POST",
         ajaxContentType: "form",
         columns: [
-          { title:"코드", field:"course_code", headerFilter:"input", width:120 },
-          { title:"과목명", field:"course_name", headerFilter:"input" },
-          { title:"필수여부", field:"required_flag", hozAlign:"center", width:100 },
-          { title:"최초인정", field:"initial", hozAlign:"center", width:120 },
-          { title:"최종인정", field:"final", hozAlign:"center", width:120 },
-          { title:"학점", field:"credit", hozAlign:"right", width:80 },
-          { title:"개설학기", field:"offering_semester", hozAlign:"center", width:110 },
+          { title:"이수조건코드", field:"requirement_code", width:130 },
+          { title:"교과목코드", field:"course_code", width:120 },
+          { title:"교과목명", field:"course_name" },
+          { title:"과정", field:"program_type", width:120 },
+          { title:"필수여부", field:"required_flag", width:90, hozAlign:"center" },
+
+          { title:"최초인정연도", field:"initial_year", width:110 },
+          { title:"최초인정학기", field:"initial_semester", width:110 },
+          { title:"최종인정연도", field:"final_year", width:110 },
+          { title:"최종인정학기", field:"final_semester", width:110 },
+
+          { title:"개설학기", field:"offering_semester", width:110 },
+          { title:"개설주기", field:"offering_cycle", width:110 },
+          { title:"성적방식", field:"grading_scheme", width:110 },
+          { title:"학점", field:"credit", width:80, hozAlign:"right" },
+          { title:"개설학과", field:"department_name", width:150 },
+          { title:"담당교수", field:"instructor_name", width:120 },
         ],
       });
     } else if (forceReload){

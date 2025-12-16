@@ -5,18 +5,26 @@
 <section class="section-card">
   <header class="section-card__header">
     <h1 class="section-card__title">사업단주관사업 조회</h1>
-    <p class="section-card__desc">행의 “상세” 버튼으로 개요/연결 교육과정을 확인하고, “수정”으로 편집 페이지로 이동합니다.</p>
   </header>
 
-  <div class="toolbar" style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin-bottom:.75rem;">
-    <button id="btn-refresh" class="btn">새로고침</button>
-    <div style="margin-left:auto; display:flex; gap:.5rem; align-items:center;">
-      <label class="text-dim" for="page-size">페이지 당</label>
-      <select id="page-size" class="field-input" style="width:100px;">
-        <option>10</option><option selected>20</option><option>50</option><option>100</option>
-      </select>
-    </div>
+  <div class="toolbar"
+     style="display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin-bottom:.75rem;">
+  <!-- 좌측은 비워두거나 검색/필터용 -->
+  <div></div>
+  <!-- 우측 컨트롤 -->
+  <div style="margin-left:auto; display:flex; gap:.5rem; align-items:center;">
+    <button id="btn-download" type="button" class="btn">엑셀 다운로드</button>
+    <button id="btn-refresh" type="button" class="btn">새로고침</button>
+
+    <label class="text-dim" for="page-size">페이지 당</label>
+    <select id="page-size" class="field-input" style="width:100px;">
+      <option>10</option>
+      <option selected>20</option>
+      <option>50</option>
+      <option>100</option>
+    </select>
   </div>
+</div>
 
   <div id="business-table"></div>
 </section>
@@ -30,6 +38,7 @@
         <div id="biz-subtitle" class="text-dim" style="font-size:.9rem;"></div>
       </div>
       <div style="display:flex; gap:.5rem;">
+        <button id="btn-open-edit" class="btn">수정</button>
         <button id="btn-close" class="btn">닫기</button>
       </div>
     </div>
@@ -56,11 +65,13 @@
 {# Tabulator CDN (로컬 정적 파일 불필요) #}
 <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.0/dist/css/tabulator.min.css">
 <script src="https://unpkg.com/tabulator-tables@6.3.0/dist/js/tabulator.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   const PAGE_SIZE_SELECT = document.getElementById('page-size');
   const BTN_REFRESH = document.getElementById('btn-refresh');
+  const BTN_EDIT = document.getElementById('btn-open-edit');
 
   // 모달
   const MODAL = document.getElementById('biz-modal');
@@ -73,10 +84,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 액션 버튼 렌더러
   function actionFormatter(cell){
-    const row = cell.getRow().getData();
-    const id = row.id;
+    const id = cell.getRow().getData().id;
     return `
-      <div class="flex gap-2">
+      <div style="display:flex; justify-content:center; gap:.5rem;">
         <button class="btn small" data-biz-detail="${id}">상세</button>
         <button class="btn small" data-biz-edit="${id}">수정</button>
       </div>
@@ -94,13 +104,15 @@ document.addEventListener('DOMContentLoaded', () => {
     ajaxConfig: "POST",
     ajaxContentType: "form",
     columns: [
-      { title:"액션", field:"id", width:140, hozAlign:"center", formatter:actionFormatter, headerSort:false },
+      { title:"액션", field:"id", width:140, formatter:actionFormatter, headerSort:false },
       { title:"사업명", field:"project_name", headerFilter:"input" },
       { title:"지원부처", field:"support_agency", headerFilter:"input" },
-      { title:"전문/주관기관", field:"specialized_institute", headerFilter:"input" },
-      { title:"연구과제명", field:"research_task_name", headerFilter:"input" },
-      { title:"기간", field:"period", headerFilter:"input" },
-      { title:"상태", field:"status", headerFilter:"input", hozAlign:"center" },
+      { title:"전문기관", field:"specialized_institute", headerFilter:"input" },
+      { title:"시작일", field:"start_date", headerFilter:"input" },
+      { title:"종료일", field:"end_date", headerFilter:"input" },
+      { title:"수혜 목표", field:"beneficiary_target", hozAlign:"right" },
+      { title:"배출 목표", field:"output_target", hozAlign:"right" },
+      { title:"진로연계 목표", field:"career_linked_target", hozAlign:"right" },
       { title:"수정일", field:"updated_at", headerFilter:"input" },
     ],
     rowFormatter: function(row){
@@ -114,12 +126,21 @@ document.addEventListener('DOMContentLoaded', () => {
           openDetail(id);
         } else if (editBtn){
           const id = editBtn.getAttribute('data-biz-edit');
-          location.href = `/admin/register/business?edit=${encodeURIComponent(id)}`;
+          location.href = `/admin/register/business?edit_id=${id}`;
         }
       });
     },
     paginationCounter: "rows",
   });
+
+  const BTN_DOWNLOAD = document.getElementById("btn-download");
+  if (BTN_DOWNLOAD) {
+    BTN_DOWNLOAD.addEventListener("click", () => {
+      bizTable.download("xlsx", "business.xlsx", {
+        sheetName: "Business",
+      });
+    });
+  }
 
   PAGE_SIZE_SELECT.addEventListener('change', () => {
     bizTable.setPageSize(Number(PAGE_SIZE_SELECT.value || 20));
@@ -162,7 +183,6 @@ document.addEventListener('DOMContentLoaded', () => {
         <div>사업명: <b>${d.project_name || '-'}</b></div>
         <div>지원부처: <b>${d.support_agency || '-'}</b></div>
         <div>전문/주관기관: <b>${d.specialized_institute || '-'}</b></div>
-        <div>연구과제명: <b>${d.research_task_name || '-'}</b></div>
         <div>기간: <b>${(d.start_date || '-')} ~ ${(d.end_date || '-')}</b></div>
         <div>수혜 목표: <b>${d.beneficiary_target ?? '-'}</b></div>
         <div>배출 목표: <b>${d.output_target ?? '-'}</b></div>
@@ -189,6 +209,11 @@ document.addEventListener('DOMContentLoaded', () => {
   BTN_CLOSE.addEventListener('click', () => {
     MODAL.style.display = 'none';
   });
+  BTN_EDIT.addEventListener('click', () => {
+  if (!currentBizId) return;
+  location.href = `/admin/register/business?edit_id=${encodeURIComponent(currentBizId)}`;
+  });
+
 });
 </script>
 {% endblock %}

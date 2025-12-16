@@ -231,6 +231,7 @@ body {
   min-height: 100vh;
   /* grid 레이아웃이라 margin-left 필요 없음 */
   margin-left: 0;
+  overflow-x: auto;  
 }
 
 /* ==========================================================
@@ -353,6 +354,13 @@ body {
   font: inherit !important;           /* font-family + size + weight 모두 상속 */
   line-height: inherit !important;
   color: inherit !important;
+}
+
+#leave_rows_container .input-control,
+#leave_rows_container select,
+#leave_rows_container .custom-dropdown-trigger {
+  font-size: 0.9rem !important;
+  line-height: 1.4 !important;
 }
 
 /* 일부 브라우저에서 기본 네이티브 스타일을 유지하면 폰트가 깨져 보임 → appearance 제거 */
@@ -864,4 +872,19 @@ textarea.input-control:focus {
   padding: 12px;
   margin-bottom: 12px;
   background: #fafafa;
+}
+.leave-history-existing-card {
+  background: #fff;
+  padding: 18px 20px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  border: 1px solid #e3e6e9;
+}
+.table-scroll-wrapper {
+  width: 100%;
+  overflow-x: auto;   /* ✅ 가로 스크롤 */
+  overflow-y: hidden;
+}
+.table-scroll-wrapper .tabulator {
+  min-width: max-content; /* ⭐ 핵심 */
 }

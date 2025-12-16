@@ -98,6 +98,7 @@
             <option value="">선택</option>
             <option>1학기</option>
             <option>2학기</option>
+            <option>매학기</option>
           </select>
         </div>
       </div>
@@ -261,11 +262,11 @@
   </section>
 
   {# ────────────────────────────────
-     1. 교육과정 매핑 (CurriculumCourseMap) — ★맨 아래
+     5. 교육과정 매핑 (CurriculumCourseMap) — ★맨 아래
      ──────────────────────────────── #}
   <section class="section-card">
     <header class="section-card__header">
-      <h1 class="section-card__title">교육과정 매핑</h1>
+      <h1 class="section-card__title">교육과정 이수조건 매핑</h1>
     </header>
 
     <div class="section-card__inner" id="curriculum_map_block">
@@ -274,20 +275,20 @@
         <!-- === 매핑 카드 1세트 (복제 템플릿) === -->
         <div class="subsection-card curriculum-map-card">
 
-          <!-- 교육과정 / 필수 여부 -->
+          <!-- 교육과정 이수조건 / 필수 여부 -->
           <div class="form-row">
             <div class="field flex-1">
               <label class="field-label">
-                교육과정
+                교육과정 이수조건
                 <span class="field-required">*</span>
               </label>
-              <select name="curriculum_id" class="input-control" required>
-                {% for cur in curricula %}
-                  <option value="{{ cur.id }}">{{ cur.course_name }}</option>
+              <select name="requirement_id" class="input-control" required>
+                <option value="">선택</option>
+                {% for req in requirements %}
+                  <option value="{{ req.id }}">
+                    {{ req.requirement_code }}
+                  </option>
                 {% endfor %}
-                <option value="INTERN">인턴십</option>
-                <option value="ETC">기타</option>
-                <option value="">미해당</option>
               </select>
             </div>
 
@@ -344,7 +345,6 @@
                 <!-- 최초 인정 학기 -->
                 <div class="inline-field">
                   <select name="initial_semester" class="input-control" required>
-                    <option value="">학기</option>
                     <option value="1학기">1학기</option>
                     <option value="2학기">2학기</option>
                     <option value="여름">여름</option>
@@ -391,7 +391,6 @@
                 <!-- 최종 인정 학기 -->
                 <div class="inline-field">
                   <select name="final_semester" class="input-control">
-                    <option value="">학기</option>
                     <option value="1학기">1학기</option>
                     <option value="2학기">2학기</option>
                     <option value="여름">여름</option>
@@ -417,10 +416,11 @@
       </div>
 
       <p class="field-hint-block" style="margin-top:.5rem;">
-        한 교과목이 여러 교육과정에 서로 다른 기간/필수 여부로 인정되면 "매핑 추가"로 여러 개 입력하세요.
+        한 교과목이 여러 교육과정 이수조건에 서로 다른 기간/필수 여부로 인정되면 "매핑 추가"로 여러 개 입력하세요.
       </p>
     </div>
   </section>
+
 
   {# 저장 / 리셋 버튼 공통 #}
   <footer class="form-actions">

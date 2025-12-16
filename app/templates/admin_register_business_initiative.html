@@ -13,66 +13,53 @@
 {% endif %}
 {% from "partials/_section_card.html" import section_card %}
 
+{% set is_edit = (edit_id is not none) and (edit_obj is not none) %}
+
 <form class="admin-form" method="post" action="/admin/register/business">
-  {% set is_edit = (edit_id is not none) and (edit_obj is not none) %}
   {% if is_edit %}
     <input type="hidden" name="edit_id" value="{{ edit_obj.id }}">
   {% endif %}
+
   {# ───────── 사업 기본 정보 ───────── #}
   {% call section_card("사업 기본 정보", 1) %}
     <div class="section-card__inner">
 
       <div class="field">
         <label class="field-label" for="project_name">
-          사업명
-          <span class="field-required">*</span>
+          사업명 <span class="field-required">*</span>
         </label>
         <input
           class="input-control"
           id="project_name"
           name="project_name"
           type="text"
-          placeholder="예: AI·의료데이터 인재양성사업"
           required
+          placeholder="예: AI·의료데이터 인재양성사업"
+          value="{{ edit_obj.project_name if is_edit else '' }}"
         />
       </div>
 
       <div class="field">
-        <label class="field-label" for="support_agency">
-          지원부처
-        </label>
+        <label class="field-label" for="support_agency">지원부처</label>
         <input
           class="input-control"
           id="support_agency"
           name="support_agency"
           type="text"
           placeholder="예: 과학기술정보통신부"
+          value="{{ edit_obj.support_agency if is_edit else '' }}"
         />
       </div>
 
       <div class="field">
-        <label class="field-label" for="specialized_institute">
-          전문기관
-        </label>
+        <label class="field-label" for="specialized_institute">전문기관</label>
         <input
           class="input-control"
           id="specialized_institute"
           name="specialized_institute"
           type="text"
           placeholder="예: 정보통신기획평가원(IITP)"
-        />
-      </div>
-
-      <div class="field">
-        <label class="field-label" for="research_task_name">
-          연구과제명
-        </label>
-        <input
-          class="input-control"
-          id="research_task_name"
-          name="research_task_name"
-          type="text"
-          placeholder="예: AI기반 정밀의료 플랫폼 고도화"
+          value="{{ edit_obj.specialized_institute if is_edit else '' }}"
         />
       </div>
 
@@ -85,33 +72,29 @@
 
       <div class="field">
         <label class="field-label" for="start_date">
-          시작일자
-          <span class="field-required">*</span>
+          시작일자 <span class="field-required">*</span>
         </label>
         <input
           class="input-control"
           id="start_date"
           name="start_date"
           type="date"
-          min="2000-01-01"
-          max="2100-12-31"
           required
+          value="{{ edit_obj.start_date.strftime('%Y-%m-%d') if is_edit and edit_obj.start_date else '' }}"
         />
       </div>
 
       <div class="field">
         <label class="field-label" for="end_date">
-          종료일자
-          <span class="field-required">*</span>
+          종료일자 <span class="field-required">*</span>
         </label>
         <input
           class="input-control"
           id="end_date"
           name="end_date"
           type="date"
-          min="2000-01-01"
-          max="2100-12-31"
           required
+          value="{{ edit_obj.end_date.strftime('%Y-%m-%d') if is_edit and edit_obj.end_date else '' }}"
         />
       </div>
 
@@ -123,68 +106,55 @@
     <div class="section-card__inner">
 
       <div class="field">
-        <label class="field-label" for="beneficiary_target">
-          수혜 목표(명/인원)
-        </label>
+        <label class="field-label" for="beneficiary_target">수혜 목표(명)</label>
         <input
           class="input-control"
           id="beneficiary_target"
           name="beneficiary_target"
           type="number"
-          step="1"
           min="0"
-          placeholder="예: 50"
+          value="{{ edit_obj.beneficiary_target if is_edit else '' }}"
         />
       </div>
 
       <div class="field">
-        <label class="field-label" for="output_target">
-          배출 목표(명/인원)
-        </label>
+        <label class="field-label" for="output_target">배출 목표(명)</label>
         <input
           class="input-control"
           id="output_target"
           name="output_target"
           type="number"
-          step="1"
           min="0"
-          placeholder="예: 30"
+          value="{{ edit_obj.output_target if is_edit else '' }}"
         />
       </div>
 
       <div class="field">
-        <label class="field-label" for="career_linked_target">
-          진로/취창업 목표(명/인원)
-        </label>
+        <label class="field-label" for="career_linked_target">진로/취창업 목표(명)</label>
         <input
           class="input-control"
           id="career_linked_target"
           name="career_linked_target"
           type="number"
-          step="1"
           min="0"
-          placeholder="예: 10"
+          value="{{ edit_obj.career_linked_target if is_edit else '' }}"
         />
       </div>
 
     </div>
   {% endcall %}
 
-  {# ───────── 하단 액션 공통 파셜 ───────── #}
   {% include "partials/_form_actions.html" %}
 </form>
+
 <script>
 document.addEventListener("DOMContentLoaded", () => {
   const start = document.getElementById("start_date");
   const end = document.getElementById("end_date");
-  // ---- (1) 종료일이 시작일보다 빠르면 기본 브라우저 말풍선으로 막는다 ----
+
   function validateDates() {
-    if (start.value && end.value) {
-      if (end.value < start.value) {
-        end.setCustomValidity("종료일은 시작일 이후여야 합니다.");
-      } else {
-        end.setCustomValidity(""); // 정상 상태로 복귀
-      }
+    if (start.value && end.value && end.value < start.value) {
+      end.setCustomValidity("종료일은 시작일 이후여야 합니다.");
     } else {
       end.setCustomValidity("");
     }

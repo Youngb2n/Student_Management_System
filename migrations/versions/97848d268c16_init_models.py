@@ -1,8 +1,8 @@
-"""init models2
+"""init models
 
-Revision ID: f4a9f5cbb771
+Revision ID: 97848d268c16
 Revises: 
-Create Date: 2025-10-26 22:46:54.303204
+Create Date: 2025-11-21 19:15:37.142662
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = 'f4a9f5cbb771'
+revision: str = '97848d268c16'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -49,7 +49,6 @@ def upgrade() -> None:
     op.create_index('ix_business_name', 'business_initiative', ['project_name'], unique=False)
     op.create_table('course',
     sa.Column('course_code', sa.String(length=50), nullable=False),
-    sa.Column('curriculumprogram_relation', sa.String(length=10), nullable=False),
     sa.Column('course_name_ko', sa.String(length=200), nullable=False),
     sa.Column('course_name_en', sa.String(length=200), nullable=True),
     sa.Column('degree_level', sa.String(length=10), nullable=False),
@@ -125,8 +124,8 @@ def upgrade() -> None:
     sa.Column('researcher_id', sa.String(length=100), nullable=False),
     sa.Column('nationality', sa.String(length=100), nullable=False),
     sa.Column('foreigner_reg_no', sa.String(length=100), nullable=True),
-    sa.Column('email_snu', sa.String(length=200), nullable=True),
-    sa.Column('email_other', sa.String(length=200), nullable=False),
+    sa.Column('email_snu', sa.String(length=200), nullable=False),
+    sa.Column('email_other', sa.String(length=200), nullable=True),
     sa.Column('mobile_phone_num', sa.String(length=30), nullable=False),
     sa.Column('phone_num', sa.String(length=30), nullable=True),
     sa.Column('degree', sa.String(length=50), nullable=False),
@@ -159,6 +158,7 @@ def upgrade() -> None:
     sa.Column('employment_study_type', sa.Boolean(), nullable=True),
     sa.Column('employment_uploaded', sa.String(length=200), nullable=True),
     sa.Column('employment_name', sa.String(length=100), nullable=True),
+    sa.Column('status', sa.String(length=16), server_default='active', nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint("((admission_type = '재직자 전형' AND workplace IS NOT NULL) OR (admission_type <> '재직자 전형' AND workplace IS NULL AND health_insurance_certificate IS NULL))", name='ck_employed_track_fields_required'),
@@ -172,7 +172,6 @@ def upgrade() -> None:
     op.create_table('curriculum_program',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('business_initiative_id', sa.Integer(), nullable=True, comment='이 교육과정을 주관하는 사업단 사업 ID'),
-    sa.Column('program_type', sa.String(length=30), nullable=False),
     sa.Column('course_name', sa.String(length=200), nullable=False),
     sa.Column('degree_type', sa.String(length=30), nullable=False),
     sa.Column('department_type', sa.String(length=50), nullable=False),
@@ -183,17 +182,14 @@ def upgrade() -> None:
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint("(close_semester IS NULL) OR (close_semester IN ('1학기','2학기'))", name='ck_close_semester_values'),
-    sa.CheckConstraint("degree_type IN ('학부','대학원','통합')", name='ck_degree_type_values'),
-    sa.CheckConstraint("department_type IN ('의과대학','공과대학','첨단융합학부','통합')", name='ck_department_type_values'),
     sa.CheckConstraint("open_semester IN ('1학기','2학기')", name='ck_open_semester_values'),
-    sa.CheckConstraint("program_type IN ('인증제','교과인증과정','교과과정')", name='ck_program_type_values'),
     sa.CheckConstraint('(close_year IS NULL) OR (close_year BETWEEN 2000 AND 2100)', name='ck_close_year_range'),
     sa.CheckConstraint('open_year BETWEEN 2000 AND 2100', name='ck_open_year_range'),
     sa.ForeignKeyConstraint(['business_initiative_id'], ['business_initiative.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('program_type', 'course_name', 'open_year', name='uq_curriculum_unique')
+    sa.UniqueConstraint('course_name', name='uq_curriculum_unique')
     )
-    op.create_index('ix_curriculum_program_name', 'curriculum_program', ['program_type'], unique=False)
+    op.create_index('ix_curriculum_program_name', 'curriculum_program', ['course_name'], unique=False)
     op.create_table('optionitem',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('group_key', sa.String(length=50), nullable=False),
@@ -244,33 +240,14 @@ def upgrade() -> None:
     op.create_table('student_leave_history',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('student_id', sa.Integer(), nullable=False, comment='휴학한 학생 ID'),
-    sa.Column('leave_year', sa.Integer(), nullable=False, comment='휴학 시작 연도'),
-    sa.Column('leave_semester', sa.String(length=10), nullable=False, comment='휴학 시작 학기 (1학기/2학기)'),
+    sa.Column('leave_year', sa.Integer(), nullable=False, comment='휴학 연도'),
+    sa.Column('leave_semester', sa.String(length=10), nullable=False, comment='휴학 학기 (1학기/2학기)'),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint("leave_semester IN ('1학기','2학기')", name='ck_leave_semester_values'),
     sa.ForeignKeyConstraint(['student_id'], ['student.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_table('curriculum_course_map',
-    sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
-    sa.Column('curriculum_id', sa.Integer(), nullable=False, comment='해당 교과목이 포함되는 교육과정'),
-    sa.Column('course_code', sa.String(length=50), nullable=False, comment='인정되는 교과목 코드'),
-    sa.Column('required_flag', sa.String(length=10), nullable=False, comment="'필수' / '선택'"),
-    sa.Column('initial_year', sa.Integer(), nullable=False),
-    sa.Column('initial_semester', sa.String(length=10), nullable=False),
-    sa.Column('final_year', sa.Integer(), nullable=True),
-    sa.Column('final_semester', sa.String(length=20), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("required_flag IN ('필수','선택')", name='ck_curriculum_course_required_flag'),
-    sa.ForeignKeyConstraint(['course_code'], ['course.course_code'], ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['curriculum_id'], ['curriculum_program.id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('curriculum_id', 'course_code', name='uq_curriculum_course')
-    )
-    op.create_index('ix_curriculum_course_course', 'curriculum_course_map', ['course_code'], unique=False)
-    op.create_index('ix_curriculum_course_curriculum', 'curriculum_course_map', ['curriculum_id'], unique=False)
     op.create_table('curriculum_internship_map',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('curriculum_id', sa.Integer(), nullable=False),
@@ -354,9 +331,9 @@ def upgrade() -> None:
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('curriculum_id', sa.Integer(), nullable=False, comment='이 이수조건이 속한 교육과정 ID'),
     sa.Column('requirement_code', sa.String(length=30), nullable=False, comment='YYYY + seq(4자리) + college_code(M/E) + degree_code(B/M/D/C...). 생성 후 수정 금지'),
+    sa.Column('program_type', sa.String(length=30), nullable=False, comment='인증제/교과인증과정/교과과정'),
     sa.Column('college_scope', sa.String(length=20), nullable=False, comment="적용 기준(대학): '의과대학' / '그 외'"),
     sa.Column('degree_scope', sa.String(length=20), nullable=False, comment="적용 기준(학위): '학부','석사','박사','대학원생','통합' 등"),
-    sa.Column('curriculum_name', sa.String(length=200), nullable=False, comment='교육과정명(사람이 보는 명칭; display용)'),
     sa.Column('required_credit', sa.Float(), nullable=False, comment='해당 교육과정 이수에 필요한 교과 학점 요구량'),
     sa.Column('total_converted_required', sa.Float(), nullable=False, comment='비교과(프로그램) 인정 환산 점수 합계 최소 요구치'),
     sa.Column('total_internship_required', sa.Float(), nullable=False, comment='인턴십(현장실습) 인정 환산 점수 합계 최소 요구치'),
@@ -383,6 +360,25 @@ def upgrade() -> None:
     )
     op.create_index('ix_program_requirement_code', 'program_requirement', ['requirement_code'], unique=False)
     op.create_index('ix_program_requirement_curriculum', 'program_requirement', ['curriculum_id'], unique=False)
+    op.create_table('requirement_course_map',
+    sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
+    sa.Column('requirement_id', sa.Integer(), nullable=False, comment='해당 교과목이 포함되는 교육과정 이수조건'),
+    sa.Column('course_code', sa.String(length=50), nullable=False, comment='인정되는 교과목 코드'),
+    sa.Column('required_flag', sa.String(length=10), nullable=False, comment="'필수' / '선택'"),
+    sa.Column('initial_year', sa.Integer(), nullable=False),
+    sa.Column('initial_semester', sa.String(length=10), nullable=False),
+    sa.Column('final_year', sa.Integer(), nullable=True),
+    sa.Column('final_semester', sa.String(length=20), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.CheckConstraint("required_flag IN ('필수','선택')", name='ck_curriculum_course_required_flag'),
+    sa.ForeignKeyConstraint(['course_code'], ['course.course_code'], ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['requirement_id'], ['program_requirement.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('requirement_id', 'course_code', name='uq_requirement_course')
+    )
+    op.create_index('ix_requirement_course_course', 'requirement_course_map', ['course_code'], unique=False)
+    op.create_index('ix_requirement_course_requirement', 'requirement_course_map', ['requirement_id'], unique=False)
     op.create_table('student_curriculum_enrollment',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('student_id', sa.Integer(), nullable=False),
@@ -414,6 +410,9 @@ def downgrade() -> None:
     op.drop_index('ix_student_curriculum_student', table_name='student_curriculum_enrollment')
     op.drop_index('ix_student_curriculum_program', table_name='student_curriculum_enrollment')
     op.drop_table('student_curriculum_enrollment')
+    op.drop_index('ix_requirement_course_requirement', table_name='requirement_course_map')
+    op.drop_index('ix_requirement_course_course', table_name='requirement_course_map')
+    op.drop_table('requirement_course_map')
     op.drop_index('ix_program_requirement_curriculum', table_name='program_requirement')
     op.drop_index('ix_program_requirement_code', table_name='program_requirement')
     op.drop_table('program_requirement')
@@ -431,9 +430,6 @@ def downgrade() -> None:
     op.drop_index('ix_curriculum_internship_internship', table_name='curriculum_internship_map')
     op.drop_index('ix_curriculum_internship_curriculum', table_name='curriculum_internship_map')
     op.drop_table('curriculum_internship_map')
-    op.drop_index('ix_curriculum_course_curriculum', table_name='curriculum_course_map')
-    op.drop_index('ix_curriculum_course_course', table_name='curriculum_course_map')
-    op.drop_table('curriculum_course_map')
     op.drop_table('student_leave_history')
     op.drop_index('ix_enroll_course', table_name='student_course_enrollment')
     op.drop_index('ix_course_enroll_student', table_name='student_course_enrollment')

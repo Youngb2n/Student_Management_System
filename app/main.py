@@ -111,7 +111,7 @@ def _college_code_from_scope(scope: str) -> str:
 def _degree_code_from_scope(scope: str) -> str:
     """
     학위 구분 코드화:
-    학부=B, 석사=M, 박사=D, 대학원생/통합=C (임시 공통 코드)
+    학부=B, 석사=M, 박사=D, 통합=C (임시 공통 코드)
     """
     s = (scope or "").strip()
     if s == "학부":
@@ -120,26 +120,58 @@ def _degree_code_from_scope(scope: str) -> str:
         return "M"
     if s == "박사":
         return "D"
-    if s in ("대학원생", "통합"):
+    if s == "통합":
         return "C"
     return "C"
 
+def _program_type_code(pt: str) -> str:
+    """
+    ProgramRequirement.program_type 문자열을 한 글자 코드로 변환.
+    - 인증제         -> A
+    - 교과인증과정   -> B
+    - 교과과정       -> C
+    """
+    s = (pt or "").strip()
+    if s == "인증제":
+        return "A"
+    if s == "교과인증과정":
+        return "B"
+    if s == "교과과정":
+        return "C"
+    # 혹시 값이 비정상일 때 기본값은 C로
+    return "C"
 
-def _next_requirement_seq_for_year(db: Session, year_prefix: str) -> int:
+def _next_requirement_seq_for_combination(
+    db: Session,
+    year: int,
+    program_type_code: str,
+    college_code: str,
+    degree_code: str,
+) -> int:
     """
-    requirement_code 앞 4자(연도)가 year_prefix 인 것들 중
-    seq(0001 등) 최댓값+1 리턴.
+    같은 (year, program_type_code, college_code, degree_code) 조합에서만
+    seq(0001~) 을 증가시킨다.
+    코드 포맷: YYYY + seq(4자리) + PT + COL + DEG  (총 11자리)
+    예: 2025 0001 A M C  => 20250001AMC
     """
+    year_str = str(year)
+
+    # YYYY + ____ + PT + COL + DEG
+    pattern = f"{year_str}____{program_type_code}{college_code}{degree_code}"
+
     existing = db.exec(
         select(models.ProgramRequirement.requirement_code)
-        .where(models.ProgramRequirement.requirement_code.like(f"{year_prefix}%"))
+        .where(models.ProgramRequirement.requirement_code.like(pattern))
     ).all()
 
     max_seq = 0
     for code in existing:
-        if not code or len(code) < 10:
+        # scalar 결과라고 가정 (SQLModel/SA 버전에 따라 (code,)일 수도 있지만,
+        # 이전 코드 스타일 유지
+        if not code or len(code) < 11:
             continue
-        seq_part = code[4:8]  # YYYY[0001]MC 가정
+
+        seq_part = code[4:8]  # YYYY[0001]AMC 중 0001
         try:
             num = int(seq_part)
             if num > max_seq:
@@ -149,25 +181,35 @@ def _next_requirement_seq_for_year(db: Session, year_prefix: str) -> int:
 
     return max_seq + 1
 
-
 def _generate_requirement_code(
     db: Session,
     college_scope: str,
     degree_scope: str,
-    year: int
+    program_type: str,
+    year: int,
 ) -> str:
     """
-    2025 + 0001 + M + C => "20250001MC"
+    2025 + 0001 + A + M + C => "20250001AMC"
+    - A/B/C : program_type (인증제/교과인증과정/교과과정)
+    - M/E   : college_scope (의과대학/그 외)
+    - B/M/D/C : degree_scope (학부/석사/박사/통합 등)
     """
     year_str = str(year)
-    seq_int = _next_requirement_seq_for_year(db, year_str)
-    seq_str = f"{seq_int:04d}"
 
     college_code = _college_code_from_scope(college_scope)
-    degree_code = _degree_code_from_scope(degree_scope)
+    degree_code  = _degree_code_from_scope(degree_scope)
+    pt_code      = _program_type_code(program_type)
 
-    return f"{year_str}{seq_str}{college_code}{degree_code}"
+    seq_int = _next_requirement_seq_for_combination(
+        db,
+        year,
+        pt_code,
+        college_code,
+        degree_code,
+    )
+    seq_str = f"{seq_int:04d}"
 
+    return f"{year_str}{seq_str}{pt_code}{college_code}{degree_code}"
 
 # -------------------------------------------------
 # auth / home
@@ -309,39 +351,171 @@ def admin_home(request: Request):
 # -------------------------------------------------
 # register pages (GET)
 # -------------------------------------------------
-
 @app.get("/admin/register/student", response_class=HTMLResponse)
 def admin_register_student(
     request: Request,
     db: Session = Depends(get_session),
+    edit_id: int | None = Query(default=None),
+    student_id: Optional[int] = Form(None),
 ):
+    # edit_id가 없고 student_id만 넘어오면 맞춰줌
     if not require_admin(request):
         return RedirectResponse(url="/login", status_code=302)
 
     option_map = build_option_map(db)
     current_year = datetime.now().year
 
-    # ▼ 추가: CurriculumProgram을 option_map["curriculum_program"]에 주입
+    # -----------------------------
+    # 1) 교육과정 목록 → option_map["curriculum_program"] 채우기
+    # -----------------------------
     programs = db.exec(
         select(models.CurriculumProgram)
         .order_by(models.CurriculumProgram.course_name.asc())
     ).all()
 
-    option_map["curriculum_program"] = [
-        {
-            "value": str(p.id),
-            "label": f"{p.program_type}-{p.course_name}" + (f"({p.open_year})" if getattr(p, "open_year", None) else "")
-        }
-        for p in programs
-    ]
+    curriculum_options: list[dict[str, str]] = []
+    for p in programs:
+        label = (p.course_name or "").strip()
+        if p.open_year:
+            if p.open_semester:
+                label = f"{label} ({p.open_year}년 {p.open_semester})"
+            else:
+                label = f"{label} ({p.open_year}년)"
+        curriculum_options.append(
+            {"value": str(p.id), "label": label}
+        )
+    option_map["curriculum_program"] = curriculum_options
+
+    # -----------------------------
+    # 2) 학생 / 휴학 이력
+    # -----------------------------
+    edit_student = None
+    if edit_id:
+        edit_student = db.get(models.Student, edit_id)
+
+    leave_history: list[models.StudentLeaveHistory] = []
+    if edit_student:
+        SLH = models.StudentLeaveHistory
+        leave_history = (
+            db.exec(
+                select(SLH)
+                .where(SLH.student_id == edit_student.id)
+                .order_by(SLH.leave_year.desc(), SLH.leave_semester.desc())
+            ).all()
+        )
+
+    # -----------------------------
+    # 3) 프로그램 매핑 (수정 모드에서 read-only로 보여줄 데이터)
+    # -----------------------------
+    program_enrollments: list[dict] = []
+    if edit_student:
+        SCE = models.StudentCurriculumEnrollment
+        PR = models.ProgramRequirement
+
+        enroll_rows = db.exec(
+            select(SCE)
+            .where(SCE.student_id == edit_student.id)
+            .order_by(SCE.id.asc())
+        ).all()
+
+        # 해당 교육과정들에 대한 이수조건 목록 한 번에 가져오기
+        cur_ids = {e.curriculum_program_id for e in enroll_rows if e.curriculum_program_id}
+        req_by_cur: dict[int, list[models.ProgramRequirement]] = {}
+
+        if cur_ids:
+            req_rows = db.exec(
+                select(PR)
+                .where(PR.curriculum_id.in_(cur_ids))
+                .order_by(PR.id.asc())
+            ).all()
+            for r in req_rows:
+                req_by_cur.setdefault(r.curriculum_id, []).append(r)
+
+        for e in enroll_rows:
+            cur_id = e.curriculum_program_id
+            if not cur_id:
+                continue
+
+            # 이수조건 옵션
+            req_options: list[dict[str, str]] = []
+            for r in req_by_cur.get(cur_id, []):
+                # 라벨은 상황에 맞게 조합 (요구사항 따라 바꿔도 됨)
+                label = f"{r.requirement_code} ({r.program_type})"
+                req_options.append(
+                    {
+                        "value": str(r.id),
+                        "label": label,
+                    }
+                )
+
+            program_enrollments.append(
+                {
+                    "curriculum_program_id": str(cur_id),
+                    "requirement_id": str(e.requirement_id) if e.requirement_id else "",
+                    "enroll_start_year": e.joined_year or "",
+                    "enroll_start_semester": e.joined_term or "",
+                    "enroll_end_year": e.completed_year or "",
+                    "enroll_end_semester": e.completed_term or "",
+                    "enroll_is_active": "Y" if e.status == "ongoing" else "N",
+
+                    # 🔥 여기 매우 중요 — 템플릿에 표시될 이수조건 옵션 목록
+                    "requirement_options": [
+                        {
+                            "value": str(r.id),
+                            "label": f"{r.requirement_code} ({r.program_type})"
+                        }
+                        for r in req_by_cur.get(cur_id, [])
+                    ]
+                }
+            )
+
+    # -----------------------------
+    # 4) 수정 모드에서 None → "" 정리 + 이메일 분해 (선택사항)
+    # -----------------------------
+    if edit_student:
+        for attr in [
+            "foreigner_reg_no",
+            "phone_num",
+            "email_other",
+            "supervisor_name",
+        ]:
+            val = getattr(edit_student, attr, None)
+            setattr(edit_student, attr, val or "")
+
+        # SNU 이메일
+        if edit_student.email_snu:
+            local, _, _ = edit_student.email_snu.partition("@")
+            edit_student.email_snu_local = local or ""
+        else:
+            edit_student.email_snu_local = ""
+
+        # 개인 이메일
+        email_other = edit_student.email_other or ""
+        edit_student.email_other_local = ""
+        edit_student.email_other_domain = ""
+        edit_student.email_other_custom = ""
+
+        if "@" in email_other:
+            local, _, domain = email_other.partition("@")
+            edit_student.email_other_local = local or ""
+            allowed = [opt["value"] for opt in option_map.get("email_domain", [])]
+            if domain in allowed:
+                edit_student.email_other_domain = domain
+            else:
+                edit_student.email_other_domain = "__OTHER__"
+                edit_student.email_other_custom = domain or ""
 
     return templates.TemplateResponse(
         "admin_register_student.html",
         {
             "request": request,
-            "active": "register",
             "option_map": option_map,
+            "programs": programs,
             "current_year": current_year,
+            "student": edit_student,
+            "leave_history": leave_history,
+            "is_edit": bool(edit_student),
+            "program_enrollments": program_enrollments,
         },
     )
 
@@ -371,6 +545,7 @@ def admin_register_business_get(
 def admin_register_curriculum_program(
     request: Request,
     db: Session = Depends(get_session),
+    edit_id: int | None = Query(default=None),
 ):
     if not require_admin(request):
         return RedirectResponse(url="/login", status_code=302)
@@ -383,6 +558,22 @@ def admin_register_curriculum_program(
         .order_by(models.BusinessInitiative.project_name.asc())
     ).all()
 
+    curriculum = None
+    requirements = []
+    if edit_id:
+        curriculum = db.get(models.CurriculumProgram, edit_id)
+        if not curriculum:
+            return RedirectResponse(
+                url="/admin/view/curriculum?error=not_found",
+                status_code=302,
+            )
+
+        requirements = db.exec(
+            select(models.ProgramRequirement)
+            .where(models.ProgramRequirement.curriculum_id == edit_id)
+            .order_by(models.ProgramRequirement.id.asc())
+        ).all()
+
     return templates.TemplateResponse(
         "admin_register_curriculum_program.html",
         {
@@ -391,9 +582,12 @@ def admin_register_curriculum_program(
             "option_map": option_map,
             "initiatives": initiatives,
             "current_year": current_year,
+
+            "is_edit": bool(edit_id),
+            "curriculum": curriculum,
+            "requirements": requirements,
         },
     )
-
 
 @app.get("/admin/register/course", response_class=HTMLResponse)
 def admin_register_course(
@@ -406,10 +600,15 @@ def admin_register_course(
     option_map = build_option_map(db)
     current_year = datetime.now().year
 
-    curricula = db.exec(
-        select(models.CurriculumProgram)
-        .order_by(models.CurriculumProgram.course_name.asc())
+    requirements = db.exec(
+        select(models.ProgramRequirement)
+        .options(joinedload(models.ProgramRequirement.curriculum))
+        .order_by(
+            models.ProgramRequirement.id,
+            models.ProgramRequirement.requirement_code,
+        )
     ).all()
+
 
     return templates.TemplateResponse(
         "admin_register_course.html",
@@ -417,7 +616,7 @@ def admin_register_course(
             "request": request,
             "active": "register",
             "option_map": option_map,
-            "curricula": curricula,
+            "requirements": requirements,
             "current_year": current_year,
         },
     )
@@ -500,227 +699,280 @@ async def admin_register_student_post(
     previous_degree_year: int = Form(...),
     previous_institution: str = Form(...),
 
-    # --- 휴학 이력 (반복) ---
+    # --- 휴학 이력 ---
     leave_year: List[int] = Form([]),
     leave_semester: List[str] = Form([]),
 
-    # --- 학생↔교육과정 매핑 (반복) ---
-    curriculum_program_id: List[str] = Form([]),     # select(name="curriculum_program_id")
-    requirement_id: List[str] = Form([]),            # select(name="requirement_id")
-    enroll_start_year: List[str] = Form([]),         # hidden(name="enroll_start_year")
-    enroll_start_semester: List[str] = Form([]),     # hidden(name="enroll_start_semester")
-    enroll_end_year: List[str] = Form([]),           # hidden(name="enroll_end_year")
-    enroll_end_semester: List[str] = Form([]),       # hidden(name="enroll_end_semester")
-    enroll_is_active: List[str] = Form([]),          # hidden(name="enroll_is_active") (항상 "Y")
+    # --- 학생↔교육과정 매핑 ---
+    curriculum_program_id: List[str] = Form([]),
+    requirement_id: List[str] = Form([]),
+    enroll_start_year: List[str] = Form([]),
+    enroll_start_semester: List[str] = Form([]),
+    enroll_end_year: List[str] = Form([]),
+    enroll_end_semester: List[str] = Form([]),
+    enroll_is_active: List[str] = Form([]),
+
+    # --- 수정 식별자 ---
+    edit_id: Optional[int] = Form(None),
+    student_id: Optional[int] = Form(None),
 ):
     if not require_admin(request):
         return RedirectResponse(url="/login", status_code=302)
 
-    # -----------------------------
-    # 0) 입력 전처리/검증
-    # -----------------------------
-    # 생년월일
-    birthdate_parsed = parse_birthdate_safe(birthdate)
-    if birthdate_parsed is None:
-        return JSONResponse(
-            {"error": "잘못된 생년월일 형식입니다. (1900~2100년만 허용, YYYY-MM-DD)"},
-            status_code=400,
-        )
-
-    # 이메일 조립
-    def _build_optional_email(local: str, domain_sel: str, domain_custom: str):
-        local = (local or "").strip()
-        domain_sel = (domain_sel or "").strip()
-        domain_custom = (domain_custom or "").strip()
-        domain_final = domain_custom if domain_sel == "__OTHER__" else domain_sel
-        if not local and not domain_final:
-            return None
-        if not local or not domain_final:
-            return None
-        return f"{local}@{domain_final}"
-
-    email_snu_full = f"{email_snu_local.strip()}@snu.ac.kr"
-    email_other_full = _build_optional_email(email_other_local, email_other_domain, email_other_custom)
-
-    # 국적
-    if nationality == "__OTHER__":
-        nat_final = (nationality_custom or "").strip()
-        if not nat_final:
-            return RedirectResponse(
-                "/admin/register/student?error=nationality_required",
-                status_code=302
-            )
-    else:
-        nat_final = nationality
-
-    # 재직자 전형 보조 필드
-    is_employed_type = ("재직" in (admission_type or ""))
-    workplace_final = workplace.strip() if (is_employed_type and workplace.strip()) else None
-    health_cert_final = (
-        health_insurance_certificate.strip()
-        if (is_employed_type and health_insurance_certificate.strip())
-        else None
-    )
-
+    # --------------------------------------------------
+    # 0) 전처리 / 공통 유틸
+    # --------------------------------------------------
     now_utc = datetime.utcnow()
 
-    # -----------------------------
-    # 1) Student INSERT
-    # -----------------------------
-    stu = models.Student(
-        student_no=student_no.strip(),
-        name=name.strip(),
-        name_en=name_en.strip(),
-        birthdate=birthdate_parsed,
-        researcher_id=researcher_id.strip(),
+    if not edit_id and student_id:
+        edit_id = student_id
 
-        nationality=nat_final,
-        foreigner_reg_no=(foreigner_reg_no.strip() or None),
-
-        mobile_phone_num=mobile_phone_num.strip(),
-        phone_num=(phone_num.strip() or None),
-
-        email_snu=email_snu_full,
-        email_other=email_other_full,
-
-        degree=degree.strip(),
-        college=college.strip(),
-        collaborative_program=collaborative_program.strip(),
-        department=department.strip(),
-        major=major.strip(),
-
-        admission_type=admission_type.strip(),
-        admission_year=int(admission_year),
-        admission_term=admission_term.strip(),
-
-        academic_status=academic_status.strip(),
-        leave_of_absence=(leave_of_absence or "N").strip(),
-
-        advisor_name=advisor_name.strip(),
-        supervisor_name=(supervisor_name.strip() or None),
-
-        workplace=workplace_final,
-        health_insurance_certificate=health_cert_final,
-
-        previous_degree=previous_degree.strip(),
-        previous_major=previous_major.strip(),
-        previous_degree_year=int(previous_degree_year),
-        previous_institution=previous_institution.strip(),
-
-        created_at=now_utc,
-        updated_at=now_utc,
-    )
-    db.add(stu)
-    db.flush()  # stu.id 확보
-
-    # -----------------------------
-    # 2) 휴학 이력 INSERT (옵션)
-    # -----------------------------
-    if (leave_of_absence or "N").upper() == "Y":
-        for y, sem in zip(leave_year or [], leave_semester or []):
-            if not y or not sem:
-                continue
-            db.add(models.StudentLeaveHistory(
-                student_id=stu.id,
-                leave_year=int(y),
-                leave_semester=str(sem).strip(),
-                created_at=now_utc,
-                updated_at=now_utc,
-            ))
-
-    # -----------------------------
-    # 3) 학생 ↔ 교육과정 매핑 INSERT(다건)
-    #    - 프런트 name 그대로 List[...]로 수신
-    # -----------------------------
-    # 안전 파서
     def _to_int_or_none(x):
         try:
             return int(x)
         except Exception:
             return None
-    def to_semester(v):
-        v = (v or "").strip()
-        return v if v else None   # "" → None
 
-    def _norm(x: Optional[str]) -> str:
+    def _norm(x):
         return (x or "").strip()
 
+    birthdate_parsed = parse_birthdate_safe(birthdate)
+    if birthdate_parsed is None:
+        return JSONResponse(
+            {"error": "잘못된 생년월일 형식입니다."},
+            status_code=400,
+        )
+
+    # 이메일
+    email_snu_full = f"{email_snu_local.strip()}@snu.ac.kr"
+
+    def _build_optional_email(local, domain_sel, domain_custom):
+        local = _norm(local)
+        domain_sel = _norm(domain_sel)
+        domain_custom = _norm(domain_custom)
+        domain_final = domain_custom if domain_sel == "__OTHER__" else domain_sel
+        if not local or not domain_final:
+            return None
+        return f"{local}@{domain_final}"
+
+    email_other_full = _build_optional_email(
+        email_other_local, email_other_domain, email_other_custom
+    )
+
+    # 국적
+    if nationality == "__OTHER__":
+        nat_final = _norm(nationality_custom)
+        if not nat_final:
+            return RedirectResponse(
+                "/admin/register/student?error=nationality_required",
+                status_code=302,
+            )
+    else:
+        nat_final = nationality
+
+    # 재직자 전형
+    is_employed_type = "재직" in (admission_type or "")
+    workplace_final = _norm(workplace) if is_employed_type else None
+    health_cert_final = (
+        _norm(health_insurance_certificate) if is_employed_type else None
+    )
+
+    # --------------------------------------------------
+    # 1) Student INSERT / UPDATE
+    # --------------------------------------------------
+    if edit_id:
+        stu = db.get(models.Student, edit_id)
+        if not stu:
+            return JSONResponse({"error": "학생을 찾을 수 없습니다."}, status_code=404)
+
+        stu.student_no = student_no.strip()
+        stu.name = name.strip()
+        stu.name_en = name_en.strip()
+        stu.birthdate = birthdate_parsed
+        stu.researcher_id = researcher_id.strip()
+
+        stu.nationality = nat_final
+        stu.foreigner_reg_no = _norm(foreigner_reg_no) or None
+
+        stu.mobile_phone_num = mobile_phone_num.strip()
+        stu.phone_num = _norm(phone_num) or None
+
+        stu.email_snu = email_snu_full
+        stu.email_other = email_other_full
+
+        stu.degree = degree.strip()
+        stu.college = college.strip()
+        stu.collaborative_program = collaborative_program.strip()
+        stu.department = department.strip()
+        stu.major = major.strip()
+
+        stu.admission_type = admission_type.strip()
+        stu.admission_year = admission_year
+        stu.admission_term = admission_term.strip()
+
+        stu.academic_status = academic_status.strip()
+        stu.leave_of_absence = (leave_of_absence or "N").strip()
+
+        stu.advisor_name = advisor_name.strip()
+        stu.supervisor_name = _norm(supervisor_name) or None
+
+        stu.workplace = workplace_final
+        stu.health_insurance_certificate = health_cert_final
+
+        stu.previous_degree = previous_degree.strip()
+        stu.previous_major = previous_major.strip()
+        stu.previous_degree_year = previous_degree_year
+        stu.previous_institution = previous_institution.strip()
+
+        stu.updated_at = now_utc
+
+    else:
+        stu = models.Student(
+            student_no=student_no.strip(),
+            name=name.strip(),
+            name_en=name_en.strip(),
+            birthdate=birthdate_parsed,
+            researcher_id=researcher_id.strip(),
+            nationality=nat_final,
+            foreigner_reg_no=_norm(foreigner_reg_no) or None,
+            mobile_phone_num=mobile_phone_num.strip(),
+            phone_num=_norm(phone_num) or None,
+            email_snu=email_snu_full,
+            email_other=email_other_full,
+            degree=degree.strip(),
+            college=college.strip(),
+            collaborative_program=collaborative_program.strip(),
+            department=department.strip(),
+            major=major.strip(),
+            admission_type=admission_type.strip(),
+            admission_year=admission_year,
+            admission_term=admission_term.strip(),
+            academic_status=academic_status.strip(),
+            leave_of_absence=(leave_of_absence or "N").strip(),
+            advisor_name=advisor_name.strip(),
+            supervisor_name=_norm(supervisor_name) or None,
+            workplace=workplace_final,
+            health_insurance_certificate=health_cert_final,
+            previous_degree=previous_degree.strip(),
+            previous_major=previous_major.strip(),
+            previous_degree_year=previous_degree_year,
+            previous_institution=previous_institution.strip(),
+            created_at=now_utc,
+            updated_at=now_utc,
+        )
+        db.add(stu)
+        db.flush()
+
+    # --------------------------------------------------
+    # 2) 휴학 이력 (기존 유지 + 신규만 추가)
+    # --------------------------------------------------
+    SLH = models.StudentLeaveHistory
+    existing_pairs = {
+        (lh.leave_year, lh.leave_semester)
+        for lh in db.exec(select(SLH).where(SLH.student_id == stu.id)).all()
+    }
+
+    if (leave_of_absence or "N").upper() == "Y":
+        for y, sem in zip(leave_year, leave_semester):
+            if not y or not sem:
+                continue
+            if (y, sem) in existing_pairs:
+                continue
+            db.add(
+                SLH(
+                    student_id=stu.id,
+                    leave_year=y,
+                    leave_semester=sem,
+                    created_at=now_utc,
+                    updated_at=now_utc,
+                )
+            )
+
+    # --------------------------------------------------
+    # 3) 학생 ↔ 교육과정 매핑 (UPDATE + INSERT)
+    # --------------------------------------------------
+    existing_map = {
+        e.curriculum_program_id: e
+        for e in db.exec(
+            select(models.StudentCurriculumEnrollment)
+            .where(models.StudentCurriculumEnrollment.student_id == stu.id)
+        ).all()
+    }
+
     rows = zip_longest(
-        curriculum_program_id or [],
-        requirement_id or [],
-        enroll_start_year or [],
-        enroll_start_semester or [],
-        enroll_end_year or [],
-        enroll_end_semester or [],
-        enroll_is_active or [],
-        fillvalue=""
+        curriculum_program_id,
+        requirement_id,
+        enroll_start_year,
+        enroll_start_semester,
+        enroll_end_year,
+        enroll_end_semester,
+        enroll_is_active,
+        fillvalue="",
     )
 
     for raw_cur, raw_req, sy, ss, ey, es, act in rows:
         cur_id = _to_int_or_none(raw_cur)
         if not cur_id:
-            continue  # 교육과정이 비어있으면 스킵 (행 자체 무시)
-
-        req_id = _to_int_or_none(raw_req)
+            continue
 
         sy = _norm(sy)
         ss = _norm(ss)
         ey = _norm(ey)
         es = _norm(es)
 
-        # 시작학기(필수): 하나라도 비면 스킵
         if not sy or not ss:
             continue
 
         joined_year = _to_int_or_none(sy)
-        joined_term = ss if ss else None
-
-        # 종료학기(옵션)
+        joined_term = ss
         completed_year = _to_int_or_none(ey) if ey else None
-        completed_term = es if es else None
+        completed_term = es or None
 
-        status = "completed" if (completed_year and completed_term) else "ongoing"
+        status = "ongoing"
 
-        # 중복 방지: 같은 (student_id, curriculum_program_id) 존재 시 skip
-        exists = db.exec(
-            select(models.StudentCurriculumEnrollment.id).where(
-                and_(
-                    models.StudentCurriculumEnrollment.student_id == stu.id,
-                    models.StudentCurriculumEnrollment.curriculum_program_id == cur_id,
+        if cur_id in existing_map:
+            e = existing_map[cur_id]
+            e.requirement_id = _to_int_or_none(raw_req)
+            e.joined_year = joined_year
+            e.joined_term = joined_term
+            e.completed_year = completed_year
+            e.completed_term = completed_term
+            e.status = status
+            e.updated_at = now_utc
+        else:
+            db.add(
+                models.StudentCurriculumEnrollment(
+                    student_id=stu.id,
+                    curriculum_program_id=cur_id,
+                    requirement_id=_to_int_or_none(raw_req),
+                    status=status,
+                    joined_year=joined_year,
+                    joined_term=joined_term,
+                    completed_year=completed_year,
+                    completed_term=completed_term,
+                    created_at=now_utc,
+                    updated_at=now_utc,
                 )
             )
-        ).first()
-        if exists:
-            # 이미 있으면 업데이트? → 요청은 "추가" 중심이므로 우선 skip
-            continue
 
-        db.add(models.StudentCurriculumEnrollment(
-            student_id=stu.id,
-            curriculum_program_id=cur_id,
-            requirement_id=req_id,          # None 허용 (이수조건 선택 안 했을 때)
-            status=status,
-            joined_year=joined_year,
-            joined_term=joined_term,
-            completed_year=completed_year,
-            completed_term=completed_term,
-            note=None,
-            created_at=now_utc,
-            updated_at=now_utc,
-        ))
-
-    # -----------------------------
-    # 4) 커밋
-    # -----------------------------
+    # --------------------------------------------------
+    # 4) COMMIT
+    # --------------------------------------------------
     try:
         db.commit()
     except IntegrityError as e:
         db.rollback()
-        return JSONResponse({"error": "저장 중 제약조건 위반이 발생했습니다.", "detail": str(e)}, status_code=400)
+        return JSONResponse(
+            {"error": "저장 중 오류 발생", "detail": str(e)},
+            status_code=400,
+        )
 
-    return RedirectResponse(
-        url="/admin/register/student?success=1",
-        status_code=302,
-    )
+    if edit_id:
+        return RedirectResponse(
+            url=f"/admin/view/students?updated=1&student_id={stu.id}",
+            status_code=302,
+        )
+    return RedirectResponse("/admin/register/student?success=1", status_code=302)
 
 @app.post("/admin/register/business")
 async def admin_register_business_post(
@@ -731,8 +983,6 @@ async def admin_register_business_post(
     project_name: str = Form(...),
     support_agency: str = Form(""),
     specialized_institute: str = Form(""),
-    research_task_name: str = Form(""),
-
     start_date: str = Form(...),
     end_date: str = Form(...),
 
@@ -774,7 +1024,6 @@ async def admin_register_business_post(
         biz.project_name = project_name.strip()
         biz.support_agency = (support_agency or "").strip() or None
         biz.specialized_institute = (specialized_institute or "").strip() or None
-        biz.research_task_name = (research_task_name or "").strip() or None
 
         biz.start_date = start_date_parsed
         biz.end_date = end_date_parsed
@@ -800,7 +1049,6 @@ async def admin_register_business_post(
             project_name=project_name.strip(),
             support_agency=(support_agency or "").strip() or None,
             specialized_institute=(specialized_institute or "").strip() or None,
-            research_task_name=(research_task_name or "").strip() or None,
 
             start_date=start_date_parsed,
             end_date=end_date_parsed,
@@ -826,8 +1074,6 @@ async def admin_register_business_post(
 async def admin_register_curriculum_post(
     request: Request,
     db: Session = Depends(get_session),
-
-    program_type: str = Form(...),
     course_name: str = Form(...),
     degree_type: str = Form(...),
     department_type: str = Form(...),
@@ -839,11 +1085,11 @@ async def admin_register_curriculum_post(
 
     business_initiative_id: Optional[int] = Form(None),
 
+    program_type: List[str] = Form([]), 
     college_scope: List[str] = Form([]),
     degree_scope: List[str] = Form([]),
     required_credit: List[float] = Form([]),
     total_converted_required: List[float] = Form([]),
-    total_internship_required: List[float] = Form([]),
 
     min_ai_med_talks: List[int] = Form([]),
     min_company_visit: List[int] = Form([]),
@@ -863,8 +1109,6 @@ async def admin_register_curriculum_post(
     
     curriculum_row = models.CurriculumProgram(
         business_initiative_id=business_initiative_id if business_initiative_id else None,
-
-        program_type=program_type.strip(),
         course_name=course_name.strip(),
         degree_type=degree_type.strip(),
         department_type=department_type.strip(),
@@ -886,7 +1130,6 @@ async def admin_register_curriculum_post(
         len(degree_scope),
         len(required_credit),
         len(total_converted_required),
-        len(total_internship_required),
         len(min_ai_med_talks),
         len(min_company_visit),
         len(min_hospital_visit),
@@ -899,6 +1142,7 @@ async def admin_register_curriculum_post(
     )
 
     for i in range(req_count):
+        ptype = program_type[i] if i < len(program_type) else ""
         col_scope = college_scope[i] if i < len(college_scope) else ""
         deg_scope = degree_scope[i] if i < len(degree_scope) else ""
 
@@ -906,10 +1150,12 @@ async def admin_register_curriculum_post(
             db,
             college_scope=col_scope,
             degree_scope=deg_scope,
+            program_type=ptype,
             year=this_year,
         )
 
         pr = models.ProgramRequirement(
+            program_type=ptype,
             curriculum_id=curriculum_row.id,
             requirement_code=gen_code,
 
@@ -918,7 +1164,6 @@ async def admin_register_curriculum_post(
 
             required_credit=float(required_credit[i]) if i < len(required_credit) else 0.0,
             total_converted_required=float(total_converted_required[i]) if i < len(total_converted_required) else 0.0,
-            total_internship_required=float(total_internship_required[i]) if i < len(total_internship_required) else 0.0,
 
             min_ai_med_talks=int(min_ai_med_talks[i]) if i < len(min_ai_med_talks) else 0,
             min_company_visit=int(min_company_visit[i]) if i < len(min_company_visit) else 0,
@@ -938,31 +1183,6 @@ async def admin_register_curriculum_post(
         url="/admin/register/curriculum?success=1",
         status_code=302,
     )
-
-
-# ==== 변환 헬퍼 ====
-def _to_int(v: Optional[str]) -> Optional[int]:
-    if v is None:
-        return None
-    s = str(v).strip()
-    if s == "":
-        return None
-    try:
-        return int(s)
-    except ValueError:
-        return None
-
-def _norm_str(v: Optional[str]) -> Optional[str]:
-    if v is None:
-        return None
-    s = str(v).strip()
-    return s or None   # "" -> None
-
-def _safe_get(lst, idx, default=None):
-    if lst is None:
-        return default
-    return lst[idx] if idx < len(lst) else default
-
 
 @app.post("/admin/register/course")
 async def admin_register_course_post(
@@ -995,7 +1215,7 @@ async def admin_register_course_post(
     enrollment: Optional[str] = Form(None),
 
     # 매핑 관련
-    curriculum_id: List[Optional[str]] = Form([]),
+    requirement_id: List[Optional[str]] = Form([]),
     required_flag: List[str] = Form([]),
 
     initial_year: List[int] = Form([]),         # 최초 인정 연도는 필수 리스트로 유지
@@ -1006,12 +1226,12 @@ async def admin_register_course_post(
     final_semester: Optional[List[Optional[str]]] = Form(None),
 ):
     """
-    Course + CurriculumCourseMap[*]
+    Course + (ProgramRequirement 기반) 매핑
 
     규칙:
-    - course_code 중복이면 insert 안하고 redirect(?error=duplicate_code)
+    - course_code 중복이면 insert 안 하고 redirect(?error=duplicate_code)
     - final_year 비어있으면 final_year/final_semester 둘 다 NULL
-    - curriculum_id 가 "" (미해당) 이거나 숫자변환 불가면 매핑 row 저장 안함
+    - requirement_id 가 "" 이거나 숫자 변환 불가면 매핑 row 저장 안함
     - capacity/enrollment 등 빈 문자열이 오면 None 처리
     """
     if not require_admin(request):
@@ -1064,21 +1284,21 @@ async def admin_register_course_post(
 
     # 매핑 행 수 계산
     row_count = max(
-        len(curriculum_id),
+        len(requirement_id),
         len(required_flag),
         len(initial_year),
         len(initial_semester),
     )
 
     for i in range(row_count):
-        raw_cur_id = curriculum_id[i] if i < len(curriculum_id) else None
+        raw_req_id = requirement_id[i] if i < len(requirement_id) else None
 
         # 교육과정 미해당 → skip
-        cur_id_norm = _norm_str(raw_cur_id)
-        if not cur_id_norm:
+        req_id_norm = _norm_str(raw_req_id)
+        if not req_id_norm:
             continue
         try:
-            cur_id_db = int(cur_id_norm)
+            req_id_db = int(req_id_norm)
         except (TypeError, ValueError):
             continue
 
@@ -1108,16 +1328,16 @@ async def admin_register_course_post(
         if fin_year_val is None:
             fin_sem_val = None
 
-        new_map = models.CurriculumCourseMap(
-            curriculum_id    = cur_id_db,
-            course_code      = new_course.course_code,
-            required_flag    = req_flag_val,
+        new_map = models.RequirementCourseMap(
+            requirement_id    = req_id_db,
+            course_code       = new_course.course_code,
+            required_flag     = req_flag_val,
 
-            initial_year     = init_year_val,
-            initial_semester = init_sem_val,
+            initial_year      = init_year_val,
+            initial_semester  = init_sem_val,
 
-            final_year       = fin_year_val,
-            final_semester   = fin_sem_val,
+            final_year        = fin_year_val,
+            final_semester    = fin_sem_val,
         )
         db.add(new_map)
 
@@ -1129,10 +1349,6 @@ async def admin_register_course_post(
         f"&course_name={course_name_ko}"
     )
     return RedirectResponse(url=redirect_url, status_code=303)
-
-# -------------------------------------------------
-# register POST handlers (비교과: 수정본)
-# -------------------------------------------------
 
 @app.post("/admin/register/extracurricular")
 async def admin_register_extracurricular_post(
@@ -1237,6 +1453,29 @@ async def admin_register_extracurricular_post(
         status_code=303,
     )
 
+
+# ==== 변환 헬퍼 ====
+def _to_int(v: Optional[str]) -> Optional[int]:
+    if v is None:
+        return None
+    s = str(v).strip()
+    if s == "":
+        return None
+    try:
+        return int(s)
+    except ValueError:
+        return None
+
+def _norm_str(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    s = str(v).strip()
+    return s or None   # "" -> None
+
+def _safe_get(lst, idx, default=None):
+    if lst is None:
+        return default
+    return lst[idx] if idx < len(lst) else default
 
 # -------------------------------------------------
 # view pages (GET)
@@ -1345,50 +1584,83 @@ def tab_students_get(
         return JSONResponse({"error": "not_authorized"}, status_code=401)
 
     S = models.Student
-    # 페이지 데이터
+
     rows = db.exec(
         select(S)
-        .order_by(getattr(S, "updated_at", getattr(S, "created_at", None)).desc().nullslast())
+        .order_by(
+            getattr(S, "updated_at", getattr(S, "created_at", None))
+            .desc()
+            .nullslast()
+        )
         .offset((page - 1) * size)
         .limit(size)
     ).all()
 
-    # 전체 개수
     total = db.exec(select(func.count(S.id))).one()
     total = int(total[0] if isinstance(total, tuple) else total or 0)
     last_page = max(1, (total + size - 1) // size)
 
-    # 응답 포맷 맞추기 (TStudentRow와 동일 필드)
     out = []
     for s in rows:
         ts = getattr(s, "updated_at", None) or getattr(s, "created_at", None)
+
         out.append({
+            # ── PK ─────────────────
             "id": s.id,
-            "student_no": getattr(s, "student_no", None),
-            "name": getattr(s, "name", None),
-            "name_en": getattr(s, "name_en", None),
-            "degree": getattr(s, "degree", None),
-            "college": getattr(s, "college", None),
-            "department": getattr(s, "department", None),
-            "major": getattr(s, "major", None),
-            "admission_year": getattr(s, "admission_year", None),
-            "admission_term": getattr(s, "admission_term", None),
-            "academic_status": getattr(s, "academic_status", None),
-            "leave_of_absence": getattr(s, "leave_of_absence", None),
-            "mobile_phone_num": getattr(s, "mobile_phone_num", None),
-            "phone_num": getattr(s, "phone_num", None),
-            "email_snu": getattr(s, "email_snu", None),
-            "email_other": getattr(s, "email_other", None),
-            "researcher_id": getattr(s, "researcher_id", None),
-            "nationality": getattr(s, "nationality", None),
-            "advisor_name": getattr(s, "advisor_name", None),
-            "supervisor_name": getattr(s, "supervisor_name", None),
-            "updated_at": ts.isoformat() if hasattr(ts, "isoformat") and ts else ts,
-            # 필요 시 수강/프로그램 개수 계산 추가 가능
+
+            # ── 기본 인적사항 ─────────────────
+            "student_no": s.student_no,
+            "name": s.name,
+            "name_en": s.name_en,
+            "birthdate": s.birthdate.isoformat() if s.birthdate else None,
+            "nationality": s.nationality,
+            "foreigner_reg_no": s.foreigner_reg_no,
+
+            # ── 연락처 ─────────────────
+            "mobile_phone_num": s.mobile_phone_num,
+            "phone_num": s.phone_num,
+            "email_snu": s.email_snu,
+            "email_other": s.email_other,
+
+            # ── 학적 / 소속 ─────────────────
+            "degree": s.degree,
+            "college": s.college,
+            "collaborative_program": s.collaborative_program,
+            "department": s.department,
+            "major": s.major,
+
+            "admission_year": s.admission_year,
+            "admission_term": s.admission_term,
+            "admission_type": s.admission_type,
+            "academic_status": s.academic_status,
+            "leave_of_absence": s.leave_of_absence,
+
+            # ── 재직자 ─────────────────
+            "workplace": s.workplace,
+
+            # ── 지도교수 ─────────────────
+            "advisor_name": s.advisor_name,
+            "supervisor_name": s.supervisor_name,
+
+            # ── 이전 학위 ─────────────────
+            "previous_degree": s.previous_degree,
+            "previous_major": s.previous_major,
+            "previous_degree_year": s.previous_degree_year,
+            "previous_institution": s.previous_institution,
+
+            # ── 기타 ─────────────────
+            "researcher_id": s.researcher_id,
+            "updated_at": ts.isoformat() if ts else None,
+
+            # (확장용)
             "taken_count": 0,
             "program_count": 0,
         })
-    return JSONResponse({"last_page": last_page, "data": out})
+
+    return JSONResponse({
+        "last_page": last_page,
+        "data": out,
+    })
 
 @app.post("/api/tabulator/students", response_class=JSONResponse)
 async def tab_students(
@@ -1506,34 +1778,27 @@ def tab_student_tree(
     }
 
     CP = models.CurriculumProgram
-    CCM = models.CurriculumCourseMap
+    PR = models.CurriculumProgramRequirement
+    requirements = db.exec(
+        select(PR)
+        .where(PR.curriculum_program_id == prog.id)
+    ).all()
 
-    for e in enrolls:
-        prog = db.get(CP, e.curriculum_program_id)
-        prog_title = f"{prog.program_type} - {prog.course_name} ({prog.open_year})" if prog else f"프로그램 ID {e.curriculum_program_id}"
-        node = {
-            "id": f"prog:{e.id}",
-            "title": prog_title,
-            "_children": [],
-        }
+    node = {
+        "title": prog.program_name,
+        "_children": []
+    }
 
-        mapped_set = set()
-        if prog:
-            mapped = db.exec(select(CCM.course_code).where(CCM.curriculum_id == prog.id)).all()
-            mapped_set = {m[0] for m in mapped}
+    for req in requirements:
+        node["_children"].append({
+            "id": f"req:{req.id}",
+            "title": req.requirement_name,
+            "category": req.category,
+            "credit": req.credit,
+            "_children": []
+        })
 
-        for rec in per_course:
-            if mapped_set and rec.get("course_code") not in mapped_set:
-                continue
-            node["_children"].append({
-                "id": f"course:{rec.get('course_code')}:{rec.get('year')}:{rec.get('semester')}",
-                "title": rec.get("course_code"),
-                "year": rec.get("year"),
-                "semester": rec.get("semester"),
-                "_children": [],
-            })
-
-        root["_children"].append(node)
+    root["_children"].append(node)
 
     return JSONResponse([root])
 
@@ -1596,17 +1861,17 @@ def course_curricula(course_code: str, db: Session = Depends(get_session)):
     rows = db.exec(
         select(
             models.CurriculumProgram.course_name.label("course_name"),  # ✅ program_name 아님
-            models.CurriculumCourseMap.required_flag,
-            models.CurriculumCourseMap.initial_year,
-            models.CurriculumCourseMap.initial_semester,
-            models.CurriculumCourseMap.final_year,
-            models.CurriculumCourseMap.final_semester,
+            models.CurriculumProgramMap.required_flag,
+            models.CurriculumProgramMap.initial_year,
+            models.CurriculumProgramMap.initial_semester,
+            models.CurriculumProgramMap.final_year,
+            models.CurriculumProgramMap.final_semester,
         )
         .join(
-            models.CurriculumCourseMap,
-            models.CurriculumCourseMap.curriculum_id == models.CurriculumProgram.id,
+            models.CurriculumProgramMap,
+            models.CurriculumProgramMap.curriculum_id == models.CurriculumProgram.id,
         )
-        .where(models.CurriculumCourseMap.course_code == course_code)
+        .where(models.CurriculumProgramMap.course_code == course_code)
         .order_by(models.CurriculumProgram.course_name)
     ).all()
 
@@ -1743,7 +2008,6 @@ class TBusinessRow(BaseModel):
     end_date: str | None = None       # ISO (YYYY-MM-DD)
     support_agency: str | None = None
     specialized_institute: str | None = None
-    research_task_name: str | None = None
     beneficiary_target: float | None = None
     output_target: float | None = None
     career_linked_target: float | None = None
@@ -1762,64 +2026,50 @@ def tab_business(
     size = int(form.get("size", 20)) or 20
 
     # 총 개수
-    total: int = db.exec(select(func.count(models.BusinessInitiative.id))).one()
+    total: int = db.exec(
+        select(func.count(models.BusinessInitiative.id))
+    ).one()
     last_page = max(1, (total + size - 1) // size)
 
-    # 페이지 데이터 (조인/이거 저거 없이 단일 테이블만)
+    # 페이지 데이터
     stmt = (
         select(models.BusinessInitiative)
         .order_by(models.BusinessInitiative.updated_at.desc())
         .offset((page - 1) * size)
         .limit(size)
     )
-    rows: list[models.BusinessInitiative] = db.exec(stmt).all()
+    rows = db.exec(stmt).all()
 
     data = []
     for b in rows:
         data.append({
             "id": b.id,
-            # ← 변수명 교정
-            "project_name": b.project_name,                      # 사업명
-            "support_agency": b.support_agency or "",            # 지원부처
-            "specialized_institute": b.specialized_institute or "",  # 주관/전문기관
-            "research_task_name": b.research_task_name or "",
-            "period": f"{b.start_date or ''} ~ {b.end_date or ''}".strip(),
-            "status": "active",  # 상태 필드가 모델에 없으니 임시/고정이라면 유지
-            "updated_at": (b.updated_at.isoformat() if b.updated_at else ""),
+
+            # ── 기본 정보 (등록 페이지와 1:1) ──
+            "project_name": b.project_name,
+            "support_agency": b.support_agency,
+            "specialized_institute": b.specialized_institute,
+
+            # ── 일정 ──
+            "start_date": b.start_date.isoformat() if b.start_date else None,
+            "end_date": b.end_date.isoformat() if b.end_date else None,
+
+            # ── KPI ──
+            "beneficiary_target": b.beneficiary_target,
+            "output_target": b.output_target,
+            "career_linked_target": b.career_linked_target,
+
+            # ── 공통 ──
+            "updated_at": (
+                b.updated_at.isoformat() if b.updated_at else None
+            ),
         })
 
-    return JSONResponse({"data": data, "last_page": last_page})
+    return {
+        "data": data,
+        "last_page": last_page,
+    }
 
-
-# 상세 팝업용 개요
-# /api/business/{bid}/curricula
-# @app.get("/api/business/{bid}/curricula")
-# def business_curricula(
-#     bid: int,
-#     db: Session = Depends(get_session),
-# ):
-#     rows = db.exec(
-#         select(
-#             models.CurriculumProgram.id,
-#             models.CurriculumProgram.program_name,
-#             models.CurriculumProgram.college_scope,
-#             models.CurriculumProgram.degree_scope,
-#             models.CurriculumProgram.created_at,
-#         )
-#         .where(models.CurriculumProgram.business_initiative_id == bid)
-#         .order_by(models.CurriculumProgram.program_name)
-#     ).all()
-
-#     data = []
-#     for (pid, program_name, college_scope, degree_scope, created_at) in rows:
-#         data.append({
-#             "id": pid,
-#             "program_name": program_name,
-#             "college_scope": college_scope,
-#             "degree_scope": degree_scope,
-#             "created_at": created_at.isoformat() if created_at else "",
-#         })
-#     return data
 
 # /api/business/{id}/curricula : 선택 행의 교육과정 상세 (모달용)
 #     교과목 조회에서 개별 상세 API 패턴을 그대로 따름
@@ -1900,7 +2150,6 @@ def business_overview(
         "project_name": b.project_name,
         "support_agency": b.support_agency,
         "specialized_institute": b.specialized_institute,
-        "research_task_name": b.research_task_name,
         "start_date": b.start_date.isoformat() if b.start_date else None,
         "end_date": b.end_date.isoformat() if b.end_date else None,
         "beneficiary_target": b.beneficiary_target,
@@ -2205,12 +2454,14 @@ class TCurRow(BaseModel):
     id: int
     program_type: Optional[str] = None
     course_name: Optional[str] = None
-    degree_department: Optional[str] = None   # "학위 / 학과"
-    open: Optional[str] = None                # "YYYY 학기"
-    close: Optional[str] = None               # "YYYY 학기" (없을 수 있음)
+    degree_type: Optional[str] = None
+    department_type: Optional[str] = None
+    open_year: Optional[int]
+    open_semester: Optional[str]
+    close_year: Optional[int]
+    close_semester: Optional[str]
     business_name: Optional[str] = None
     student_count: int = 0
-    program_count: int = 0
     updated_at: Optional[str] = None
 
 class TabPageCurricula(BaseModel):
@@ -2332,25 +2583,34 @@ def tab_curriculum(
     q = (
         select(
             CP.id,
-            CP.program_type,
             CP.course_name,
-            CP.degree_type, CP.department_type,
-            CP.open_year, CP.open_semester,
-            CP.close_year, CP.close_semester,
+            CP.degree_type,
+            CP.department_type,
+            CP.open_year,
+            CP.open_semester,
+            CP.close_year,
+            CP.close_semester,
             CP.updated_at,
             BI.project_name.label("business_name"),
             func.count(func.distinct(SEn.student_id)).label("student_count"),
-            (func.count(func.distinct(CPMp.program_id)) if CPMp is not None else func.literal(0)).label("program_count"),
         )
         .select_from(CP)
         .join(BI, BI.id == CP.business_initiative_id, isouter=True)
         .join(SEn, SEn.curriculum_program_id == CP.id, isouter=True)
+        .group_by(
+            CP.id,
+            CP.course_name,
+            CP.degree_type,
+            CP.department_type,
+            CP.open_year,
+            CP.open_semester,
+            CP.close_year,
+            CP.close_semester,
+            CP.updated_at,
+            BI.project_name,
+        )
     )
 
-    if CPMp is not None:
-        q = q.join(CPMp, CPMp.curriculum_id == CP.id, isouter=True)
-
-    q = q.group_by(CP.id, BI.project_name)
 
     # 정렬 (기본: updated_at desc)
     default_order = [CP.updated_at.desc().nullslast()]
@@ -2363,24 +2623,23 @@ def tab_curriculum(
         fld = (s.get("field") or "")
         dr  = (s.get("dir") or "asc").lower()
         desc = (dr == "desc")
-        if fld == "program_type": order.append(CP.program_type.desc() if desc else CP.program_type.asc())
-        elif fld == "course_name": order.append(CP.course_name.desc() if desc else CP.course_name.asc())
-        elif fld == "degree_department": 
-            # degree/department 복합 필드 → degree_type 우선
+        if fld == "course_name": order.append(CP.course_name.desc() if desc else CP.course_name.asc())
+        elif fld == "degree_type":
             order.append(CP.degree_type.desc() if desc else CP.degree_type.asc())
+        elif fld == "department_type":
             order.append(CP.department_type.desc() if desc else CP.department_type.asc())
-        elif fld == "open": 
+        elif fld == "open_year":
             order.append(CP.open_year.desc() if desc else CP.open_year.asc())
+        elif fld == "open_semester":
             order.append(CP.open_semester.desc() if desc else CP.open_semester.asc())
-        elif fld == "close":
+        elif fld == "close_year":
             order.append(CP.close_year.desc() if desc else CP.close_year.asc())
+        elif fld == "close_semester":
             order.append(CP.close_semester.desc() if desc else CP.close_semester.asc())
         elif fld == "business_name":
             order.append(BI.project_name.desc() if desc else BI.project_name.asc())
         elif fld == "student_count":
             order.append(func.count(func.distinct(SEn.student_id)).desc() if desc else func.count(func.distinct(SEn.student_id)).asc())
-        elif fld == "program_count" and CPMp is not None:
-            order.append(func.count(func.distinct(CPMp.program_id)).desc() if desc else func.count(func.distinct(CPMp.program_id)).asc())
         elif fld == "updated_at":
             order.append(CP.updated_at.desc().nullslast() if desc else CP.updated_at.asc().nullsfirst())
     if not order:
@@ -2397,23 +2656,16 @@ def tab_curriculum(
             fld = f.get("field"); typ=(f.get("type") or "like").lower(); val=f.get("value")
             if not fld: continue
             col = None
-            if fld == "program_type": col = CP.program_type
-            elif fld == "course_name": col = CP.course_name
+            if fld == "course_name": col = CP.course_name
             elif fld == "business_name": col = BI.project_name
-            elif fld == "open":  # "YYYY 학기"로 들어오면 연도만 비교(부분일치)
-                col = CP.open_year
-                try:
-                    yy = int(str(val)[:4]); 
-                    stmt = stmt.where(col == yy)
-                    continue
-                except: continue
-            elif fld == "close":
-                col = CP.close_year
-                try:
-                    yy = int(str(val)[:4]); 
-                    stmt = stmt.where(col == yy)
-                    continue
-                except: continue
+            elif fld == "open_year":
+                order.append(CP.open_year.desc() if desc else CP.open_year.asc())
+            elif fld == "open_semester":
+                order.append(CP.open_semester.desc() if desc else CP.open_semester.asc())
+            elif fld == "close_year":
+                order.append(CP.close_year.desc() if desc else CP.close_year.asc())
+            elif fld == "close_semester":
+                order.append(CP.close_semester.desc() if desc else CP.close_semester.asc())
             elif fld == "student_count":
                 # 집계 필드는 사후 필터링이 편하지만, 여기선 rough 하게 처리 → 사후 필터 권장
                 pass
@@ -2430,7 +2682,12 @@ def tab_curriculum(
     q = apply_filters(q)
 
     # total 계산
-    total = db.exec(select(func.count(CP.id))).one()
+    total = db.exec(
+        select(func.count())
+        .select_from(
+            q.subquery()
+        )
+    ).one()
     last_page = max(1, (total + size - 1) // size)
 
     # 페이지
@@ -2441,20 +2698,20 @@ def tab_curriculum(
         return f"{y} {s}".strip() if y or s else ""
 
     data = []
-    for (cid, ptype, cname, deg, dept, oy, os, cy, cs, uat, biz, stu_cnt, prog_cnt) in rows:
-        data.append(TCurRow(
-            id=cid,
-            program_type=ptype,
-            course_name=cname,
-            degree_department=f"{deg or '-'} / {dept or '-'}",
-            open=_sem_str(oy, os),
-            close=_sem_str(cy, cs),
-            business_name=biz or "",
-            student_count=int(stu_cnt or 0),
-            program_count=int(prog_cnt or 0),
-            updated_at=_iso_or_none(uat) or "",
-        ))
-
+    for (cid, cname, deg, dept, oy, os, cy, cs, uat, biz, stu_cnt) in rows:
+        data.append({
+            "id": cid,
+            "course_name": cname,
+            "degree_type": deg,
+            "department_type": dept,
+            "open_year": oy,
+            "open_semester": os,
+            "close_year": cy,
+            "close_semester": cs,
+            "business_name": biz or "",
+            "student_count": stu_cnt,
+            "updated_at": uat.isoformat() if uat else "",
+        })
     return JSONResponse(TabPageCurricula(data=data, last_page=last_page).model_dump())
 
 @app.get("/api/tabulator/curriculum/{cur_id}/overview", response_class=JSONResponse)
@@ -2481,13 +2738,6 @@ def curriculum_overview(
     ).one()
     stu_cnt = int(stu_cnt[0] if isinstance(stu_cnt, tuple) else stu_cnt)
 
-    prog_cnt = 0
-    if CPM is not None:
-        prog_cnt = db.exec(
-            select(func.count(func.distinct(CPM.program_id))).where(CPM.curriculum_id == cur_id)
-        ).one()
-        prog_cnt = int(prog_cnt[0] if isinstance(prog_cnt, tuple) else prog_cnt)
-
     bi_name = None
     if getattr(cur, "business_initiative_id", None):
         bi = db.get(BI, cur.business_initiative_id)
@@ -2495,7 +2745,6 @@ def curriculum_overview(
 
     data = CurOverview(
         id=cur.id,
-        program_type=cur.program_type,
         course_name=cur.course_name,
         degree_type=cur.degree_type,
         department_type=cur.department_type,
@@ -2506,7 +2755,6 @@ def curriculum_overview(
         business_initiative_id=getattr(cur, "business_initiative_id", None),
         business_name=bi_name or None,
         student_count=stu_cnt,
-        program_count=prog_cnt,
         updated_at=_iso_or_none(getattr(cur, "updated_at", None)) or None,
     )
     return JSONResponse(CurOverviewResp(ok=True, data=data).model_dump())
@@ -2530,7 +2778,6 @@ def tab_curriculum_students(
     PR   = models.ProgramRequirement
     SCE  = models.StudentCourseEnrollment
     C    = models.Course
-    CCM  = models.CurriculumCourseMap
     CPM  = getattr(models, "CurriculumProgramMap", None)
     P    = getattr(models, "Program", None)
     PEN  = getattr(models, "ProgramEnrollment", None)
@@ -2572,14 +2819,15 @@ def tab_curriculum_students(
         "min_competition":      _to0(getattr(req, "min_competition", 0)),
         "min_etc":              _to0(getattr(req, "min_etc", 0)),
     }
-    CCM = models.CurriculumCourseMap
+    RCM = models.RequirementCourseMap
     required_course_set = {
-        code for code, rflag in db.exec(
-            select(CCM.course_code, CCM.required_flag)
-            .where(CCM.curriculum_id == cur_id)
-        ).all()
-        if rflag == "필수"
-    }
+    code for code, rflag in db.exec(
+        select(RCM.course_code, RCM.required_flag)
+        .join(PR, PR.id == RCM.requirement_id)
+        .where(PR.curriculum_id == cur_id)
+    ).all()
+    if rflag == "필수"
+}
     # 해당 과정 등록 학생
     base_rows = db.exec(
         select(
@@ -2610,8 +2858,9 @@ def tab_curriculum_students(
             select(func.coalesce(func.sum(C.credit), 0.0))
             .select_from(SCE)
             .join(C, C.course_code == SCE.course_code)
-            .join(CCM, and_(CCM.course_code == SCE.course_code,
-                            CCM.curriculum_id == cur_id))
+            .join(RCM, RCM.course_code == SCE.course_code)
+            .join(PR, PR.id == RCM.requirement_id)
+            .where(PR.curriculum_id == cur_id)
             .where(SCE.student_id == sid)
         ).one()
         credit_sum = _f0(credit_sum[0] if isinstance(credit_sum, tuple) else credit_sum)
@@ -2729,13 +2978,26 @@ def tab_curriculum_students(
 
 # ── 매핑(교과): /api/tabulator/curriculum/{cur_id}/mappings/courses
 class TCurMapCourseRow(BaseModel):
+    requirement_code: str
+
     course_code: str
     course_name: Optional[str]
+    program_type: Optional[str]
+
     required_flag: Optional[str]
-    initial: Optional[str]
-    final: Optional[str]
-    credit: Optional[int]
+
+    initial_year: Optional[int]
+    initial_semester: Optional[str]
+    final_year: Optional[int]
+    final_semester: Optional[str]
+
     offering_semester: Optional[str]
+    offering_cycle: Optional[str]
+    grading_scheme: Optional[str]
+
+    credit: Optional[int]
+    department_name: Optional[str]
+    instructor_name: Optional[str]
 
 @app.post("/api/tabulator/curriculum/{cur_id}/mappings/courses", response_class=JSONResponse)
 def tab_curriculum_mapped_courses(
@@ -2743,41 +3005,76 @@ def tab_curriculum_mapped_courses(
     request: Request,
     db: Session = Depends(get_session),
     page: int = Form(1), size: int = Form(100),
-    sorters: Optional[str] = Form(None), filter: Optional[str] = Form(None),
 ):
     if not require_admin(request):
-        return JSONResponse({"error":"not_authorized"}, status_code=401)
+        return JSONResponse({"error": "not_authorized"}, status_code=401)
 
-    CCM = models.CurriculumCourseMap
+    PR  = models.ProgramRequirement          # ★ 이수조건
+    RCM = models.RequirementCourseMap        # ★ 이수조건–교과목
     C   = models.Course
 
     rows = db.exec(
         select(
-            CCM.course_code, CCM.required_flag,
-            CCM.initial_year, CCM.initial_semester,
-            CCM.final_year, CCM.final_semester,
-            C.course_name_ko, C.credit, C.offering_semester
+            PR.requirement_code,            
+            RCM.course_code,
+            C.course_name_ko,
+            PR.program_type,                
+            RCM.required_flag,
+
+            # 최초 인정
+            RCM.initial_year,
+            RCM.initial_semester,
+
+            # 최종 인정
+            RCM.final_year,
+            RCM.final_semester,
+
+            # 교과 정보
+            C.offering_semester,
+            C.offering_cycle,
+            C.grading_scheme,
+            C.credit,
+            C.department_name,
+            C.instructor_name,
         )
-        .join(C, C.course_code == CCM.course_code, isouter=True)
-        .where(CCM.curriculum_id == cur_id)
-        .order_by(C.course_name_ko.asc().nullslast(), CCM.course_code.asc())
+        .join(PR, PR.id == RCM.requirement_id)
+        .join(C, C.course_code == RCM.course_code, isouter=True)
+        .where(PR.curriculum_id == cur_id)
+        .order_by(PR.requirement_code.asc(), C.course_name_ko.asc())
     ).all()
+    data = [
+        TCurMapCourseRow(
+            requirement_code=req_code,
+            course_code=code,
+            course_name=cname,
+            program_type=ptype,
+            required_flag=req_flag,
 
-    data = [TCurMapCourseRow(
-        course_code=code,
-        course_name=(cname or code),
-        required_flag=req,
-        initial=(f"{iy or ''} {is_ or ''}".strip() if iy else ""),
-        final=(f"{fy or ''} {fs or ''}".strip() if fy else ""),
-        credit=credit,
-        offering_semester=offsem
-    ) for (code, req, iy, is_, fy, fs, cname, credit, offsem) in rows]
+            initial_year=iy,
+            initial_semester=is_,
+            final_year=fy,
+            final_semester=fs,
 
-    # 간단 페이지 처리
-    size=max(1,int(size)); page=max(1,int(page))
-    total=len(data); last_page=max(1,(total+size-1)//size)
-    s=(page-1)*size; e=s+size
-    return JSONResponse({"last_page": last_page, "data": [d.model_dump() for d in data[s:e]]})
+            offering_semester=off_sem,
+            offering_cycle=cycle,
+            grading_scheme=grade,
+
+            credit=credit,
+            department_name=dept,
+            instructor_name=prof,
+        )
+        for (
+            req_code, code, cname, ptype, req_flag,
+            iy, is_, fy, fs,
+            off_sem, cycle, grade,
+            credit, dept, prof
+        ) in rows
+    ]
+
+    return JSONResponse({
+        "last_page": 1,
+        "data": [d.model_dump() for d in data],
+    })
 
 # ── 매핑(비교과): /api/tabulator/curriculum/{cur_id}/mappings/extracurricular
 class TCurMapExtraRow(BaseModel):
@@ -2827,7 +3124,6 @@ class TCurReqRow(BaseModel):
     college_scope: str | None = None
     degree_scope: str | None = None
     total_converted_required: float
-    total_internship_required: float
     min_ai_med_talks: int
     min_company_visit: int
     min_hospital_visit: int
@@ -2859,7 +3155,6 @@ def tab_curriculum_requirements(
         college_scope            = getattr(r, "college_scope", None),
         degree_scope             = getattr(r, "degree_scope", None),
         total_converted_required = _f0(r.total_converted_required),
-        total_internship_required= _f0(r.total_internship_required),
         min_ai_med_talks   = _to0(r.min_ai_med_talks),
         min_company_visit  = _to0(r.min_company_visit),
         min_hospital_visit = _to0(r.min_hospital_visit),
@@ -2992,50 +3287,74 @@ def api_student_overview(
     SCE = models.StudentCourseEnrollment
     SEn = models.StudentCurriculumEnrollment
     CP  = models.CurriculumProgram
+    PR  = models.ProgramRequirement  # 🔹 program_type은 이제 여기서 가져옴
 
     s = db.get(S, student_id)
     if not s:
         return JSONResponse({"ok": False, "message": "not found"}, status_code=404)
 
+    # 수강 과목 수
     taken_row = db.exec(
         select(func.count(SCE.id)).where(SCE.student_id == student_id)
     ).one()
     taken_count = int(taken_row[0] if isinstance(taken_row, tuple) else taken_row or 0)
 
+    # 🔹 교육과정(program_type)은 ProgramRequirement 기준으로 조회
     prog_rows = db.exec(
-        select(CP.program_type, CP.course_name, CP.open_year)
+        select(
+            PR.program_type,
+            CP.course_name,
+            CP.open_year,
+        )
         .join(SEn, SEn.curriculum_program_id == CP.id)
+        .join(PR, PR.id == SEn.requirement_id, isouter=True)
         .where(SEn.student_id == student_id)
         .order_by(CP.course_name.asc())
     ).all()
+
     programs = []
     for ptype, cname, oy in prog_rows:
-        label = f"{ptype}-{cname}({oy})" if oy else f"{ptype}-{cname}"
+        # requirement가 없는 경우도 대비
+        p = (ptype or "-")
+        label = f"{p}-{cname}({oy})" if oy else f"{p}-{cname}"
         programs.append({
             "label": label,
-            "program_type": ptype,
+            "program_type": p,
             "course_name": cname,
             "open_year": oy,
         })
 
     data = {
-        "id": s.id,
-        "student_no": getattr(s, "student_no", None),
-        "name": getattr(s, "name", None),
-        "degree": getattr(s, "degree", None),
-        "college": getattr(s, "college", None),
-        "department": getattr(s, "department", None),
-        "major": getattr(s, "major", None),
-        "admission_year": getattr(s, "admission_year", None),
-        "admission_term": getattr(s, "admission_term", None),
-        "academic_status": getattr(s, "academic_status", None),
-        # ▼ 모달 개요에 필요한 필드들 추가
-        "advisor_name": getattr(s, "advisor_name", None),
-        "supervisor_name": getattr(s, "supervisor_name", None),
-        "email_snu": getattr(s, "email_snu", None),
-        "email_other": getattr(s, "email_other", None),
-        "updated_at": (getattr(s, "updated_at", None).isoformat()
-                       if getattr(s, "updated_at", None) else None),
+        # 기존 필드 …
+        "student_no": s.student_no,
+        "name": s.name,
+        "name_en": s.name_en,
+        "birthdate": s.birthdate.isoformat() if s.birthdate else None,
+        "researcher_id": s.researcher_id,
+        "nationality": s.nationality,
+        "foreigner_reg_no": s.foreigner_reg_no,
+        "mobile_phone_num": s.mobile_phone_num,
+        "phone_num": s.phone_num,
+        "degree": s.degree,
+        "college": s.college,
+        "collaborative_program": s.collaborative_program,
+        "department": s.department,
+        "major": s.major,
+        "admission_type": s.admission_type,
+        "admission_year": s.admission_year,
+        "admission_term": s.admission_term,
+        "academic_status": s.academic_status,
+        "leave_of_absence": s.leave_of_absence,
+        "advisor_name": s.advisor_name,
+        "supervisor_name": s.supervisor_name,
+        "email_snu": s.email_snu,
+        "email_other": s.email_other,
+        "workplace": s.workplace,
+        "previous_degree": s.previous_degree,
+        "previous_major": s.previous_major,
+        "previous_degree_year": s.previous_degree_year,
+        "previous_institution": s.previous_institution,
+        "updated_at": s.updated_at.isoformat() if s.updated_at else None,
         "taken_count": taken_count,
         "programs": programs,
     }
@@ -3091,7 +3410,7 @@ def api_student_curricula(
     PR  = models.ProgramRequirement
     SCE = models.StudentCourseEnrollment
     C   = models.Course
-    CCM = models.CurriculumCourseMap
+    RCM = models.RequirementCourseMap  # 🔹 ProgramRequirement ↔ Course 매핑
     CPM = getattr(models, "CurriculumProgramMap", None)
     P   = getattr(models, "Program", None)
     PEN = getattr(models, "ProgramEnrollment", None)
@@ -3121,12 +3440,13 @@ def api_student_curricula(
         select(
             SEn.id.label("enroll_id"),
             CP.id.label("curriculum_id"),
-            CP.program_type,
+            PR.program_type,                        # 🔹 program_type은 ProgramRequirement 기준
             CP.course_name.label("curriculum_name"),
             SEn.status,
             SEn.joined_year, SEn.joined_term,
             SEn.completed_year, SEn.completed_term,
             PR.requirement_code,
+            SEn.requirement_id,                     # 🔹 requirement_id 같이 들고 오기
         )
         .join(CP, CP.id == SEn.curriculum_program_id)
         .join(PR, PR.id == SEn.requirement_id, isouter=True)
@@ -3135,27 +3455,47 @@ def api_student_curricula(
     ).all()
 
     out = []
-    for (enroll_id, cur_id, ptype, cname, st, jy, jt, cy, ct, rcode) in base:
+    # 🔹 req_id 추가
+    for (enroll_id, cur_id, ptype, cname, st, jy, jt, cy, ct, rcode, req_id) in base:
         # 이 커리큘럼의 필수교과 set
-        req_course_set = {
-            code for code, rflag in db.exec(
-                select(CCM.course_code, CCM.required_flag)
-                .where(CCM.curriculum_id == cur_id)
-            ).all()
-            if (rflag or "").strip() == "필수"
-        }
+        # 이 커리큘럼(정확히는 이 등록에 연결된 requirement_id)의 필수교과 set
+        # requirement_id가 없는 경우엔 필수교과/학점 집계를 0/충족(True)으로 처리
+        if req_id:
+            req_course_set = {
+                code
+                for code, rflag in db.exec(
+                    select(RCM.course_code, RCM.required_flag)
+                    .where(RCM.requirement_id == req_id)
+                ).all()
+                if (rflag or "").strip() == "필수"
+            }
+        else:
+            req_course_set = set()
+
         required_core_done = req_course_set.issubset(taken_codes) if req_course_set else True
 
-        # 교과 학점 합계 (학생이 듣고, 커리큘럼에 매핑된 과목만)
-        credit_sum_row = db.exec(
-            select(func.coalesce(func.sum(C.credit), 0.0))
-            .select_from(SCE)
-            .join(C, C.course_code == SCE.course_code)
-            .join(CCM, and_(CCM.course_code == SCE.course_code,
-                            CCM.curriculum_id == cur_id))
-            .where(SCE.student_id == student_id)
-        ).one()
-        course_total_credit = float(credit_sum_row[0] if isinstance(credit_sum_row, tuple) else credit_sum_row or 0.0)
+        # 교과 학점 합계 (학생이 듣고, 이 requirement에 매핑된 과목만)
+        if req_id:
+            credit_sum_row = db.exec(
+                select(func.coalesce(func.sum(C.credit), 0.0))
+                .select_from(SCE)
+                .join(C, C.course_code == SCE.course_code)
+                .join(
+                    RCM,
+                    and_(
+                        RCM.course_code == SCE.course_code,
+                        RCM.requirement_id == req_id,
+                    ),
+                )
+                .where(SCE.student_id == student_id)
+            ).one()
+        else:
+            credit_sum_row = (0.0,)
+
+        course_total_credit = float(
+            credit_sum_row[0] if isinstance(credit_sum_row, tuple)
+            else credit_sum_row or 0.0
+        )
 
         # 비교과 환산/카운트/카테고리 집계 (커리큘럼에 매핑된 프로그램만 집계)
         extrac_converted_total = 0.0

@@ -23,19 +23,6 @@
     <div class="form-row">
       <div class="field flex-1">
         <label class="field-label">
-          프로그램 유형
-          <span class="field-required">*</span>
-        </label>
-        <select name="program_type" class="input-control" required>
-          <option value="">선택</option>
-          <option>인증제</option>
-          <option>교과인증과정</option>
-          <option>교과과정</option>
-        </select>
-      </div>
-
-      <div class="field flex-1">
-        <label class="field-label">
           과정명
           <span class="field-required">*</span>
         </label>
@@ -82,7 +69,10 @@
     <!-- 개설 (연도+학기 한 줄에) -->
     <div class="form-row">
       <div class="field flex-1">
-        <label class="field-label">개설연도</label>
+        <label class="field-label">
+          개설연도
+          <span class="field-required">*</span>
+        </label>
 
         <div class="inline-pair">
           <!-- 연도 -->
@@ -93,12 +83,11 @@
                 class="custom-dropdown-trigger"
                 data-target="open_year_menu"
               >
-                <span class="custom-dropdown-label">미입력</span>
+                <span class="custom-dropdown-label">{{ current_year }}</span>
                 <span class="custom-dropdown-arrow">▼</span>
               </button>
 
               <div class="custom-dropdown-menu" id="open_year_menu">
-                <div class="custom-dropdown-option" data-value="">미입력</div>
                 {% for y in range(2000,2101) %}
                   <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
                 {% endfor %}
@@ -108,15 +97,16 @@
                 type="hidden"
                 name="open_year"
                 class="custom-dropdown-hidden"
-                value=""
+                value="{{ current_year }}"
+                required
               />
             </div>
           </div>
 
           <!-- 학기 -->
           <div class="inline-field">
-            <select name="open_semester" class="input-control miniwidth">
-              <option value="">학기</option>
+            <select name="open_semester" class="input-control miniwidth" required>
+              <option value="">선택</option>
               {% for s in option_map.semester_simple %}
                 <option value="{{ s.value if s.value is defined else s }}">
                   {{ s.label if s.label is defined else s }}
@@ -127,6 +117,7 @@
         </div>
       </div>
     </div>
+
 
     <!-- 폐지 (연도+학기 한 줄에) -->
     <div class="form-row">
@@ -165,7 +156,7 @@
           <!-- 학기 -->
           <div class="inline-field">
             <select name="close_semester" class="input-control miniwidth">
-              <option value="">학기</option>
+              <option value="">선택</option>
               {% for s in option_map.semester_simple %}
                 <option value="{{ s.value if s.value is defined else s }}">
                   {{ s.label if s.label is defined else s }}
@@ -207,6 +198,18 @@
       <div class="form-row">
         <div class="field flex-1">
           <label class="field-label">
+            이수조건 유형
+            <span class="field-required">*</span>
+          </label>
+          <select name="program_type" class="input-control" required>
+            <option value="">선택</option>
+            <option>인증제</option>
+            <option>교과인증과정</option>
+            <option>교과과정</option>
+          </select>
+        </div>
+        <div class="field flex-1">
+          <label class="field-label">
             적용 대학
             <span class="field-required">*</span>
           </label>
@@ -215,7 +218,6 @@
             <option value="그 외">그 외</option>
           </select>
         </div>
-
         <div class="field flex-1">
           <label class="field-label">
             적용 학위
@@ -225,7 +227,7 @@
             <option value="학부">학부</option>
             <option value="석사">석사</option>
             <option value="박사">박사</option>
-            <option value="대학원생">대학원생</option>
+            <!-- <option value="대학원생">대학원생</option> -->
             <option value="통합">통합</option>
           </select>
         </div>
@@ -260,20 +262,6 @@
             min="0"
             step="0.1"
             placeholder="예: 20"
-          />
-        </div>
-
-        <div class="field flex-1">
-          <label class="field-label">
-            인턴십 환산점수 요구치
-          </label>
-          <input
-            class="input-control"
-            type="number"
-            name="total_internship_required"
-            min="0"
-            step="0.1"
-            placeholder="예: 5"
           />
         </div>
       </div>
@@ -506,7 +494,6 @@ if (form) {
     const numericSelectors = [
       'input[name="required_credit"]',
       'input[name="total_converted_required"]',
-      'input[name="total_internship_required"]',
       'input[name="min_ai_med_talks"]',
       'input[name="min_company_visit"]',
       'input[name="min_hospital_visit"]',

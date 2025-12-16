@@ -1,21 +1,34 @@
 {% extends "admin_base.html" %}
 
-{% block title %}학생 등록{% endblock %}
+{# 수정 모드 여부 플래그: view에서 student 넘겨주면 수정 모드 #}
+{% set is_edit = (student is defined and student is not none) %}
+
+{% block title %}
+  {{ "학생 정보 수정" if is_edit else "학생 등록" }}
+{% endblock %}
 
 {% block content %}
 
+{# 등록/수정 완료 alert #}
 {% if request.query_params.get("success") %}
 <script>
   window.addEventListener("DOMContentLoaded", () => {
-    alert("학생 등록이 완료되었습니다.");
+    alert("{{ '학생 정보가 수정되었습니다.' if is_edit else '학생 등록이 완료되었습니다.' }}");
     history.replaceState(null, "", window.location.pathname);
   });
 </script>
 {% endif %}
 
 {% from "partials/_section_card.html" import section_card %}
-
-<form class="admin-form" method="post" action="/admin/register/student">
+<form
+  class="admin-form"
+  method="post"
+  action="/admin/register/student"
+  data-edit-mode="{{ '1' if is_edit else '0' }}"
+>
+  {% if is_edit %}
+    <input type="hidden" name="student_id" value="{{ student.id }}">
+  {% endif %}
 
   {# ───────── 기본 정보 섹션 ───────── #}
   {% call section_card("기본 정보", 1) %}
@@ -32,6 +45,8 @@
           name="student_no"
           type="text"
           placeholder="예: {{ current_year }}0001"
+          value="{{ student.student_no if is_edit else '' }}"
+          {% if is_edit %}readonly{% endif %}
           required
         />
       </div>
@@ -47,6 +62,7 @@
           name="name"
           type="text"
           placeholder="홍길동"
+          value="{{ student.name if is_edit else '' }}"
           required
         />
       </div>
@@ -62,6 +78,7 @@
           name="name_en"
           type="text"
           placeholder="HONG GILDONG"
+          value="{{ student.name_en if is_edit else '' }}"
           required
         />
       </div>
@@ -78,6 +95,7 @@
           type="date"
           min="1900-01-01"
           max="2100-12-31"
+          value="{{ student.birthdate if is_edit else '' }}"
           required
         />
       </div>
@@ -93,6 +111,7 @@
           name="researcher_id"
           type="text"
           placeholder="R123456"
+          value="{{ student.researcher_id if is_edit else '' }}"
           required
         />
       </div>
@@ -105,13 +124,19 @@
 
         <select class="input-control" name="nationality" id="nationality_select">
           {% for opt in option_map["nationality"] %}
-          <option value="{{ opt.value }}">{{ opt.label }}</option>
+          <option
+            value="{{ opt.value }}"
+            {% if is_edit and student.nationality == opt.value %}selected{% endif %}
+          >
+            {{ opt.label }}
+          </option>
           {% endfor %}
           <option value="__OTHER__">기타(직접입력)</option>
         </select>
 
         <input class="input-control" type="text" id="nationality_inline_input"
               name="nationality_custom" placeholder="국적 직접 입력"
+              value="{{ student.nationality_custom if is_edit else '' }}"
               style="display:none; margin-top:6px;">
       </div>
 
@@ -125,6 +150,7 @@
           name="foreigner_reg_no"
           type="text"
           placeholder="외국인만 입력"
+          value="{{ student.foreigner_reg_no if is_edit else '' }}"
         />
       </div>
 
@@ -139,6 +165,7 @@
           name="mobile_phone_num"
           type="tel"
           placeholder="010-0000-0000"
+          value="{{ student.mobile_phone_num if is_edit else '' }}"
           required
         />
       </div>
@@ -153,6 +180,7 @@
           name="phone_num"
           type="tel"
           placeholder="02-000-0000"
+          value="{{ student.phone_num if is_edit else '' }}"
         />
       </div>
 
@@ -167,6 +195,7 @@
             type="text"
             name="email_snu_local"
             placeholder="userid"
+            value="{{ student.email_snu_local if is_edit else '' }}"
             required
           />
           <span class="at-sign">@</span>
@@ -185,6 +214,7 @@
             type="text"
             name="email_other_local"
             placeholder="user"
+            value="{{ student.email_other_local if is_edit else '' }}"
           />
           <span class="at-sign">@</span>
 
@@ -195,7 +225,12 @@
           >
             <option value="">(미입력)</option>
             {% for opt in option_map["email_domain"] %}
-              <option value="{{ opt.value }}">{{ opt.label }}</option>
+              <option
+                value="{{ opt.value }}"
+                {% if is_edit and student.email_other_domain == opt.value %}selected{% endif %}
+              >
+                {{ opt.label }}
+              </option>
             {% endfor %}
             <option value="__OTHER__">기타(직접입력)</option>
           </select>
@@ -206,6 +241,7 @@
             name="email_other_custom"
             type="text"
             placeholder="example.com"
+            value="{{ student.email_other_custom if is_edit else '' }}"
             style="display:none;"
           />
         </div>
@@ -230,7 +266,12 @@
           required
         >
           {% for opt in option_map["degree"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.degree == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
@@ -247,7 +288,12 @@
           required
         >
           {% for opt in option_map["college"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.college == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
@@ -264,7 +310,12 @@
           required
         >
           {% for opt in option_map["collaborative_program"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.collaborative_program == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
@@ -281,6 +332,7 @@
           name="department"
           type="text"
           placeholder="예: 의과대학의학과"
+          value="{{ student.department if is_edit else '' }}"
           required
         />
       </div>
@@ -297,6 +349,7 @@
           name="major"
           type="text"
           placeholder="예: AI의학"
+          value="{{ student.major if is_edit else '' }}"
           required
         />
       </div>
@@ -313,7 +366,12 @@
           required
         >
           {% for opt in option_map["admission_type"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.admission_type == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
@@ -332,6 +390,7 @@
               name="workplace"
               type="text"
               placeholder="회사/기관명"
+              value="{{ student.workplace if is_edit else '' }}"
             />
           </div>
 
@@ -350,6 +409,7 @@
               name="health_insurance_certificate"
               type="text"
               placeholder="(업로드 경로 저장 예정)"
+              value="{{ student.health_insurance_certificate if is_edit else '' }}"
               readonly
             />
           </div>
@@ -363,13 +423,15 @@
           <span class="field-required">*</span>
         </label>
 
+        {% set adm_year = student.admission_year if is_edit else current_year %}
+
         <div class="custom-dropdown-wrapper">
           <button
             type="button"
             class="custom-dropdown-trigger"
             data-target="admission_year_dropdown"
           >
-            <span class="custom-dropdown-label" id="admission_year_label">{{ current_year }}</span>
+            <span class="custom-dropdown-label" id="admission_year_label">{{ adm_year }}</span>
             <span class="custom-dropdown-arrow">▼</span>
           </button>
 
@@ -384,7 +446,7 @@
             type="hidden"
             id="admission_year"
             name="admission_year"
-            value="{{ current_year }}"
+            value="{{ adm_year }}"
             required
           />
         </div>
@@ -402,7 +464,12 @@
           required
         >
           {% for opt in option_map["admission_term"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.admission_term == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
@@ -419,11 +486,17 @@
           required
         >
           {% for opt in option_map["academic_status"] %}
-            <option value="{{ opt.value }}">{{ opt.label }}</option>
+            <option
+              value="{{ opt.value }}"
+              {% if is_edit and student.academic_status == opt.value %}selected{% endif %}
+            >
+              {{ opt.label }}
+            </option>
           {% endfor %}
         </select>
       </div>
-
+      {# 수정모드 + 기존 휴학 이력 있는지 플래그 #}
+      {% set has_leave_history = is_edit and (leave_history is defined and leave_history|length > 0) %}
       <div class="field">
         <label class="field-label" for="leave_of_absence">
           휴학 여부
@@ -432,55 +505,87 @@
           class="input-control"
           id="leave_of_absence"
           name="leave_of_absence"
+          {% if has_leave_history %}disabled{% endif %}
         >
           {% for opt in option_map["leave_of_absence_flag"] %}
             <option
               value="{{ opt.value }}"
-              {% if opt.value == 'N' %}selected{% endif %}
+              {# ---- 휴학 이력 있는 경우: 무조건 Y 선택 ---- #}
+              {% if has_leave_history %}
+                {% if opt.value == 'Y' %}selected{% endif %}
+              {% else %}
+                {# ---- 기존 로직 그대로 유지 ---- #}
+                {% if is_edit %}
+                  {% if student.leave_of_absence == opt.value %}selected{% endif %}
+                {% else %}
+                  {% if opt.value == 'N' %}selected{% endif %}
+                {% endif %}
+              {% endif %}
             >
               {{ opt.label }}
             </option>
           {% endfor %}
         </select>
       </div>
-
-      {# 휴학 이력 블록 (휴학 여부 Y일 때 표시) #}
+            {# 휴학 이력 블록 (휴학 여부 Y일 때 표시) #}
       <div class="leave-block-shell" id="leave_block" style="display:none;">
 
         <div id="leave_rows_container">
-          <div class="leave-history-row">
-            <div class="field inline-mini">
-              <label class="field-label">휴학년도</label>
 
+          {# ✅ 수정 모드: 기존 휴학 이력은 read-only로만 표시 #}
+          {% if is_edit and leave_history %}
+            {% for lh in leave_history %}
+              <div class="leave-history-existing-card">
+                  <div class="field">
+                    <label class="field-label">휴학년도</label>
+                    <input type="text" class="input-control" class="input-control" value="{{ lh.leave_year }}" readonly>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label">휴학학기</label>
+                    <input type="text" class="input-control" value="{{ lh.leave_semester }}" readonly>
+                  </div>
+              </div>
+            {% endfor %}
+          {% endif %}
+
+          {# ✅ 새 휴학 입력용 템플릿 (JS가 복제해서 사용) #}
+          <div class="leave-history-row leave-new-row">
+            <div class="field">
+              <label class="field-label" for="leave_year_0">휴학년도</label>
               <div class="custom-dropdown-wrapper">
                 <button
                   type="button"
                   class="custom-dropdown-trigger"
                   data-target="leave_year_dropdown_0"
                 >
-                  <span class="custom-dropdown-label">{{ current_year }}</span>
+                  <span class="custom-dropdown-label" id="leave_year_label_0">
+                    {{ current_year }}
+                  </span>
                   <span class="custom-dropdown-arrow">▼</span>
                 </button>
 
                 <div class="custom-dropdown-menu" id="leave_year_dropdown_0">
                   {% for y in range(2000,2101) %}
-                  <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
+                    <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
                   {% endfor %}
                 </div>
 
                 <input
                   class="input-control"
                   type="hidden"
+                  id="leave_year_0"
                   name="leave_year"
                   value="{{ current_year }}"
                 />
               </div>
             </div>
 
-            <div class="field inline-mini">
-              <label class="field-label">휴학학기</label>
+            <div class="field">
+              <label class="field-label" for="leave_semester_0">휴학학기</label>
               <select
                 class="input-control"
+                id="leave_semester_0"
                 name="leave_semester"
               >
                 {% for opt in option_map["semester_simple"] %}
@@ -489,23 +594,23 @@
               </select>
             </div>
 
-            <button
-              type="button"
-              class="btn-leave-remove btn-ghost-danger"
-            >
-              🗑 삭제
-            </button>
-          </div>
-        </div>
+            {% if not is_edit %}
+              <button
+                type="button"
+                class="btn-leave-remove btn-ghost-danger"
+              >
+                🗑 삭제
+              </button>
+            {% endif %}
+</div>
 
+        </div>
         <div class="leave-actions-row">
           <button type="button" class="btn-ghost-add" id="btn_leave_add">
             ➕ 휴학 이력 추가
           </button>
         </div>
-
       </div>
-
       <div class="field">
         <label class="field-label" for="advisor_name">
           지도교수
@@ -517,6 +622,7 @@
           name="advisor_name"
           type="text"
           placeholder="예: 김교수"
+          value="{{ student.advisor_name if is_edit else '' }}"
           required
         />
       </div>
@@ -531,6 +637,7 @@
           name="supervisor_name"
           type="text"
           placeholder="예: 박교수"
+          value="{{ student.supervisor_name if is_edit else '' }}"
         />
       </div>
 
@@ -545,11 +652,12 @@
           name="previous_degree"
           required
         >
-          <option value="학사">학사</option>
-          <option value="석사">석사</option>
-          <option value="박사">박사</option>
-          <option value="석박사통합과정(석사)">석박사통합과정(석사)</option>
-          <option value="석박사통합과정(박사)">석박사통합과정(박사)</option>
+          {% set prev_deg = student.previous_degree if is_edit else "" %}
+          <option value="학사" {% if prev_deg == "학사" %}selected{% endif %}>학사</option>
+          <option value="석사" {% if prev_deg == "석사" %}selected{% endif %}>석사</option>
+          <option value="박사" {% if prev_deg == "박사" %}selected{% endif %}>박사</option>
+          <option value="석박사통합과정(석사)" {% if prev_deg == "석박사통합과정(석사)" %}selected{% endif %}>석박사통합과정(석사)</option>
+          <option value="석박사통합과정(박사)" {% if prev_deg == "석박사통합과정(박사)" %}selected{% endif %}>석박사통합과정(박사)</option>
         </select>
       </div>
 
@@ -564,6 +672,7 @@
           name="previous_major"
           type="text"
           placeholder="예: 의료정보학"
+          value="{{ student.previous_major if is_edit else '' }}"
           required
         />
       </div>
@@ -573,13 +682,16 @@
           최종학위 취득연도
           <span class="field-required">*</span>
         </label>
+
+        {% set prev_year = student.previous_degree_year if is_edit else current_year %}
+
         <div class="custom-dropdown-wrapper">
           <button
             type="button"
             class="custom-dropdown-trigger"
             data-target="previous_degree_year_dropdown"
           >
-            <span class="custom-dropdown-label" id="previous_degree_year_label">{{ current_year }}</span>
+            <span class="custom-dropdown-label" id="previous_degree_year_label">{{ prev_year }}</span>
             <span class="custom-dropdown-arrow">▼</span>
           </button>
 
@@ -594,7 +706,7 @@
             type="hidden"
             id="previous_degree_year"
             name="previous_degree_year"
-            value="{{ current_year }}"
+            value="{{ prev_year }}"
             required
           />
         </div>
@@ -612,6 +724,7 @@
           name="previous_institution"
           type="text"
           placeholder="예: 서울대학교 의과대학"
+          value="{{ student.previous_institution if is_edit else '' }}"
           required
         />
       </div>
@@ -619,106 +732,246 @@
     </div> {# /.section-card__inner #}
   {% endcall %}
 
-  {# ───────── 프로그램 등록(학생-교육과정 매핑) ───────── #}
-  {% call section_card("프로그램 등록 (학생-교육과정 매핑)", 3) %}
+{% call section_card("프로그램 등록 (학생-교육과정 매핑)", 3) %}
   <div class="section-card__inner">
-
     <div id="program_rows_container">
-      <div class="program-row" data-index="0">
-        <!-- 교육과정 -->
-        <div class="field">
-          <label class="field-label">교육과정 <span class="field-required">*</span></label>
-          <select class="input-control program-select" name="curriculum_program_id" required>
-            <option value="">선택</option>
-            {% for cp in option_map["curriculum_program"] %}
-              <option value="{{ cp.value }}">{{ cp.label }}</option>
-            {% endfor %}
-          </select>
-        </div>
 
-        <!-- 이수조건: 별표(필수) + 처음엔 disabled, 프로그램 선택되면 옵션 로드/활성화 -->
-        <div class="field">
-          <label class="field-label">이수조건 <span class="field-required">*</span></label>
-          <select class="input-control requirement-select" name="requirement_id" disabled required>
-            <option value="">(교육과정을 먼저 선택)</option>
-          </select>
-        </div>
+      {# ================= 수정 모드: 기존 매핑 ================= #}
+      {% if is_edit and program_enrollments %}
+        {% for pe in program_enrollments %}
+          {% set idx = loop.index0 %}
+          <div class="program-row" data-index="{{ idx }}">
 
-        <!-- 시작학기 -->
-        <div class="field">
-          <label class="field-label">시작학기 <span class="field-required">*</span></label>
-          <div class="inline-pair">
+            {# ───── 교육과정 (disabled + hidden) ───── #}
+            <div class="field">
+              <label class="field-label">교육과정 <span class="field-required">*</span></label>
+              <select
+                class="input-control program-select"
+                disabled
+                data-fixed="1"
+              >
+                {% for cp in option_map["curriculum_program"] %}
+                  <option value="{{ cp.value }}"
+                    {% if pe.curriculum_program_id == cp.value %}selected{% endif %}>
+                    {{ cp.label }}
+                  </option>
+                {% endfor %}
+              </select>
+              <input
+                type="hidden"
+                name="curriculum_program_id"
+                value="{{ pe.curriculum_program_id }}"
+              />
+            </div>
 
-            <!-- 연도(커스텀드롭다운 유지) -->
-            <div class="inline-field">
-              <div class="custom-dropdown-wrapper">
-                <button type="button" class="custom-dropdown-trigger" data-target="enroll_start_year_menu_0">
-                  <span class="custom-dropdown-label">{{ current_year }}</span>
-                  <span class="custom-dropdown-arrow">▼</span>
-                </button>
-                <div class="custom-dropdown-menu" id="enroll_start_year_menu_0">
-                  {% for y in range(2000,2101) %}
+            {# ───── 이수조건 (disabled + hidden) ───── #}
+            <div class="field">
+              <label class="field-label">이수조건 <span class="field-required">*</span></label>
+              <select class="input-control" disabled>
+                {% for ro in pe.requirement_options %}
+                  <option value="{{ ro.value }}"
+                    {% if pe.requirement_id == ro.value %}selected{% endif %}>
+                    {{ ro.label }}
+                  </option>
+                {% endfor %}
+              </select>
+              <input
+                type="hidden"
+                name="requirement_id"
+                value="{{ pe.requirement_id }}"
+              />
+            </div>
+
+            {# ───── 시작학기 (read-only + hidden) ───── #}
+            <div class="field">
+              <label class="field-label">시작학기 <span class="field-required">*</span></label>
+              <div class="inline-pair">
+                <div class="inline-field">
+                  <input
+                    class="input-control"
+                    type="text"
+                    value="{{ pe.enroll_start_year }}"
+                    readonly
+                  />
+                  <input
+                    type="hidden"
+                    name="enroll_start_year"
+                    value="{{ pe.enroll_start_year }}"
+                  />
+                </div>
+                <div class="inline-field">
+                  <select class="input-control" disabled>
+                    {% for opt in option_map['semester_simple'] %}
+                      <option value="{{ opt.value }}"
+                        {% if pe.enroll_start_semester == opt.value %}selected{% endif %}>
+                        {{ opt.label }}
+                      </option>
+                    {% endfor %}
+                  </select>
+                  <input
+                    type="hidden"
+                    name="enroll_start_semester"
+                    value="{{ pe.enroll_start_semester }}"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {# ───── 종료학기 (수정 가능) ───── #}
+            <div class="field">
+              <label class="field-label">종료학기</label>
+              <div class="inline-pair">
+
+                <div class="inline-field">
+                  <div class="custom-dropdown-wrapper">
+                    <button
+                      type="button"
+                      class="custom-dropdown-trigger"
+                      data-target="enroll_end_year_menu_{{ idx }}"
+                    >
+                      <span class="custom-dropdown-label">
+                        {{ pe.enroll_end_year or "(미입력)" }}
+                      </span>
+                      <span class="custom-dropdown-arrow">▼</span>
+                    </button>
+                    <div class="custom-dropdown-menu" id="enroll_end_year_menu_{{ idx }}">
+                      <div class="custom-dropdown-option" data-value="">(미입력)</div>
+                      {% for y in range(2000,2101) %}
+                        <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
+                      {% endfor %}
+                    </div>
+                    <input
+                      type="hidden"
+                      name="enroll_end_year"
+                      value="{{ pe.enroll_end_year or '' }}"
+                    />
+                  </div>
+                </div>
+
+                <div class="inline-field">
+                  <select
+                    class="input-control"
+                    name="enroll_end_semester"
+                  >
+                    <option value="">(미입력)</option>
+                    {% for opt in option_map['semester_simple'] %}
+                      <option value="{{ opt.value }}"
+                        {% if pe.enroll_end_semester == opt.value %}selected{% endif %}>
+                        {{ opt.label }}
+                      </option>
+                    {% endfor %}
+                  </select>
+                </div>
+
+              </div>
+            </div>
+
+            <input
+              type="hidden"
+              name="enroll_is_active"
+              value="{{ pe.enroll_is_active or 'Y' }}"
+            />
+
+          </div>
+        {% endfor %}
+      {% else %}
+        {# 새 등록(기본 1행) #}
+        <div class="program-row" data-index="0">
+          <!-- 교육과정 -->
+          <div class="field">
+            <label class="field-label">교육과정 <span class="field-required">*</span></label>
+            <select class="input-control program-select" name="curriculum_program_id" required>
+              <option value="">선택</option>
+              {% for cp in option_map["curriculum_program"] %}
+                <option value="{{ cp.value }}">{{ cp.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <!-- 이수조건 -->
+          <div class="field">
+            <label class="field-label">이수조건 <span class="field-required">*</span></label>
+            <select class="input-control requirement-select" name="requirement_id" disabled required>
+              <option value="">(교육과정을 먼저 선택)</option>
+            </select>
+          </div>
+
+          <!-- 시작학기 -->
+          <div class="field">
+            <label class="field-label">시작학기 <span class="field-required">*</span></label>
+            <div class="inline-pair">
+
+              <!-- 연도(커스텀드롭다운 유지) -->
+              <div class="inline-field">
+                <div class="custom-dropdown-wrapper">
+                  <button type="button" class="custom-dropdown-trigger" data-target="enroll_start_year_menu_0">
+                    <span class="custom-dropdown-label">{{ current_year }}</span>
+                    <span class="custom-dropdown-arrow">▼</span>
+                  </button>
+                  <div class="custom-dropdown-menu" id="enroll_start_year_menu_0">
+                    {% for y in range(2000,2101) %}
+                      <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
+                    {% endfor %}
+                  </div>
+                  <input type="hidden" name="enroll_start_year" value="{{ current_year }}" required>
+                </div>
+              </div>
+
+              <!-- 학기(select로) -->
+              <div class="inline-field">
+                <select class="input-control" name="enroll_start_semester" required>
+                  {% for opt in option_map['semester_simple'] %}
+                  <option value="{{ opt.value }}">{{ opt.label }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- 종료학기 -->
+          <div class="field">
+            <label class="field-label">종료학기</label>
+            <div class="inline-pair">
+
+              <!-- 연도 -->
+              <div class="inline-field">
+                <div class="custom-dropdown-wrapper">
+                  <button type="button" class="custom-dropdown-trigger" data-target="enroll_end_year_menu_0">
+                    <span class="custom-dropdown-label">(미입력)</span>
+                    <span class="custom-dropdown-arrow">▼</span>
+                  </button>
+                  <div class="custom-dropdown-menu" id="enroll_end_year_menu_0">
+                    <div class="custom-dropdown-option" data-value="">(미입력)</div>
+                    {% for y in range(2000,2101) %}
                     <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
-                  {% endfor %}
+                    {% endfor %}
+                  </div>
+                  <input type="hidden" name="enroll_end_year" value="">
                 </div>
-                <input type="hidden" name="enroll_start_year" value="{{ current_year }}" required>
               </div>
-            </div>
 
-            <!-- 학기(select로) -->
-            <div class="inline-field">
-              <select class="input-control" name="enroll_start_semester" required>
-                {% for opt in option_map['semester_simple'] %}
-                <option value="{{ opt.value }}">{{ opt.label }}</option>
-                {% endfor %}
-              </select>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- 종료학기 -->
-        <div class="field">
-          <label class="field-label">종료학기</label>
-          <div class="inline-pair">
-
-            <!-- 연도 -->
-            <div class="inline-field">
-              <div class="custom-dropdown-wrapper">
-                <button type="button" class="custom-dropdown-trigger" data-target="enroll_end_year_menu_0">
-                  <span class="custom-dropdown-label">(미입력)</span>
-                  <span class="custom-dropdown-arrow">▼</span>
-                </button>
-                <div class="custom-dropdown-menu" id="enroll_end_year_menu_0">
-                  <div class="custom-dropdown-option" data-value="">(미입력)</div>
-                  {% for y in range(2000,2101) %}
-                  <div class="custom-dropdown-option" data-value="{{ y }}">{{ y }}</div>
+              <!-- 학기(select) -->
+              <div class="inline-field">
+                <select class="input-control" name="enroll_end_semester">
+                  <option value="">(미입력)</option>
+                  {% for opt in option_map['semester_simple'] %}
+                  <option value="{{ opt.value }}">{{ opt.label }}</option>
                   {% endfor %}
-                </div>
-                <input type="hidden" name="enroll_end_year" value="">
+                </select>
               </div>
-            </div>
 
-            <!-- 학기(select) -->
-            <div class="inline-field">
-              <select class="input-control" name="enroll_end_semester">
-                <option value="">(미입력)</option>
-                {% for opt in option_map['semester_simple'] %}
-                <option value="{{ opt.value }}">{{ opt.label }}</option>
-                {% endfor %}
-              </select>
             </div>
-
           </div>
+
+          <!-- 활성: 입력칸 제거, 항상 Y로 전송 -->
+          <input type="hidden" name="enroll_is_active" value="Y" />
+          {% if not is_edit %}
+          <button type="button" class="btn-ghost-danger btn-program-remove">🗑 삭제</button>
+          {% endif %}
+
         </div>
-
-
-
-        <!-- 활성: 입력칸 제거, 항상 Y로 전송 -->
-        <input type="hidden" name="enroll_is_active" value="Y" />
-
-        <button type="button" class="btn-ghost-danger btn-program-remove">🗑 삭제</button>
-      </div>
+      {% endif %}
     </div>
 
     <div class="program-actions-row">
@@ -753,64 +1006,123 @@
 
   const CURRENT_YEAR = "{{ current_year }}";
   const REQUIRE_API  = "{{ request.url_for('get_requirements_by_program') }}";
+  const IS_EDIT      = {{ 'true' if is_edit else 'false' }};
 
-  function onFormSubmit(e) {
-    const dep = document.getElementById("department_input");
-    const maj = document.getElementById("major_input");
-    if (dep && hasSpace(dep.value)) { alert("학과는 공백 없이 입력해야 합니다."); e.preventDefault(); return; }
-    if (maj && hasSpace(maj.value)) { alert("전공은 공백 없이 입력해야 합니다."); e.preventDefault(); return; }
+function onFormSubmit(e) {
+  const dep = document.getElementById("department_input");
+  const maj = document.getElementById("major_input");
+  if (dep && hasSpace(dep.value)) {
+    alert("학과는 공백 없이 입력해야 합니다.");
+    e.preventDefault();
+    return;
+  }
+  if (maj && hasSpace(maj.value)) {
+    alert("전공은 공백 없이 입력해야 합니다.");
+    e.preventDefault();
+    return;
+  }
 
-    const birthEl = document.getElementById("birthdate");
-    if (birthEl) {
-      const val = birthEl.value.trim();
-      if (!isValidDateYYYYMMDD(val)) { alert("생년월일을 올바른 형식(YYYY-MM-DD)으로 입력하세요."); e.preventDefault(); return; }
+  const birthEl = document.getElementById("birthdate");
+  if (birthEl) {
+    const val = birthEl.value.trim();
+    if (!isValidDateYYYYMMDD(val)) {
+      alert("생년월일을 올바른 형식(YYYY-MM-DD)으로 입력하세요.");
+      e.preventDefault();
+      return;
+    }
+  }
+
+  const natSel = document.getElementById("nationality_select");
+  const natOther = document.getElementById("nationality_inline_input");
+  if (natSel && natOther && natSel.value === "__OTHER__" && !natOther.value.trim()) {
+    alert("국적을 직접 입력하세요.");
+    e.preventDefault();
+    return;
+  }
+
+  const domSel = document.getElementById("email_other_domain_select");
+  const domOther = document.getElementById("email_other_domain_other");
+  if (domSel && domOther && domSel.value === "__OTHER__" && !domOther.value.trim()) {
+    alert("이메일 도메인을 직접 입력하세요.");
+    e.preventDefault();
+    return;
+  }
+
+  // ================================
+  // 프로그램 등록 행 유효성
+  // ================================
+  const rows = document.querySelectorAll("#program_rows_container .program-row");
+  if (!rows.length) {
+    alert("최소 한 개 이상의 프로그램 등록 행이 필요합니다.");
+    e.preventDefault();
+    return;
+  }
+
+  for (const row of rows) {
+
+    // 🔥 [PATCH 1] 수정 모드 고정 행은 validation 스킵
+    if (row.querySelector('[data-fixed="1"]')) {
+      continue;
     }
 
-    const natSel = document.getElementById("nationality_select");
-    const natOther = document.getElementById("nationality_inline_input");
-    if (natSel && natOther && natSel.value === "__OTHER__" && !natOther.value.trim()) {
-      alert("국적을 직접 입력하세요."); e.preventDefault(); return;
+    const prog  = row.querySelector('select[name="curriculum_program_id"]');
+    const req   = row.querySelector('select[name="requirement_id"]');
+    const sy    = row.querySelector('input[name="enroll_start_year"]');        // hidden
+    const ssHid = row.querySelector('input[name="enroll_start_semester"]');    // hidden
+    const ssSel = row.querySelector('select[name="enroll_start_semester"]');   // select (UI)
+
+    if (!prog || !prog.value.trim()) {
+      alert("교육과정을 선택하세요.");
+      e.preventDefault();
+      return;
+    }
+    if (!req || !req.value.trim()) {
+      alert("이수조건을 선택하세요.");
+      e.preventDefault();
+      return;
+    }
+    if (!sy || !String(sy.value).trim()) {
+      alert("시작연도를 선택하세요.");
+      e.preventDefault();
+      return;
     }
 
-    const domSel = document.getElementById("email_other_domain_select");
-    const domOther = document.getElementById("email_other_domain_other");
-    if (domSel && domOther && domSel.value === "__OTHER__" && !domOther.value.trim()) {
-      alert("이메일 도메인을 직접 입력하세요."); e.preventDefault(); return;
+    // 🔥 [PATCH 2] 시작학기는 hidden 값 기준으로 검사
+    const startSemVal =
+      (ssHid && String(ssHid.value).trim()) ||
+      (ssSel && String(ssSel.value).trim()) ||
+      "";
+
+    if (!startSemVal) {
+      alert("시작학기를 선택하세요.");
+      e.preventDefault();
+      return;
     }
 
-    // 프로그램 등록 행 유효성
-    const rows = document.querySelectorAll("#program_rows_container .program-row");
-    if (!rows.length) { alert("최소 한 개 이상의 프로그램 등록 행이 필요합니다."); e.preventDefault(); return; }
+    // -------------------------------
+    // 종료학기 검증/정규화
+    // -------------------------------
+    const ey    = row.querySelector('input[name="enroll_end_year"]');          // hidden
+    const esSel = row.querySelector('select[name="enroll_end_semester"]');     // select
+    const eyVal = (ey?.value || "").trim();
+    const esVal = (esSel?.value || "").trim();
 
-    for (const row of rows) {
-      const prog  = row.querySelector('select[name="curriculum_program_id"]');
-      const req   = row.querySelector('select[name="requirement_id"]');
-      const sy    = row.querySelector('input[name="enroll_start_year"]');       // hidden
-      const ssSel = row.querySelector('select[name="enroll_start_semester"]');  // select
-
-      if (!prog || !prog.value.trim()) { alert("교육과정을 선택하세요."); e.preventDefault(); return; }
-      if (!req  || !req.value.trim())  { alert("이수조건을 선택하세요.");   e.preventDefault(); return; }
-      if (!sy   || !String(sy.value).trim()) { alert("시작연도를 선택하세요."); e.preventDefault(); return; }
-      if (!ssSel || !String(ssSel.value).trim()) { alert("시작학기를 선택하세요."); e.preventDefault(); return; }
-
-      // 종료학기 검증/정규화: 연도 없으면 둘 다 전송 제외, 연도 있으면 학기 필수
-      const ey    = row.querySelector('input[name="enroll_end_year"]');         // hidden
-      const esSel = row.querySelector('select[name="enroll_end_semester"]');    // select
-      const eyVal = (ey?.value || "").trim();
-      const esVal = (esSel?.value || "").trim();
-
-      if (!eyVal) {
-        if (ey) ey.disabled = true;
-        if (esSel) { esSel.value = ""; esSel.disabled = true; }
-      } else {
-        if (!esVal) {
-          alert("종료연도 입력 시 종료학기도 선택해주세요.");
-          e.preventDefault();
-          return;
-        }
+    if (!eyVal) {
+      if (ey) ey.disabled = true;
+      if (esSel) {
+        esSel.value = "";
+        esSel.disabled = true;
+      }
+    } else {
+      if (!esVal) {
+        alert("종료연도 입력 시 종료학기도 선택해주세요.");
+        e.preventDefault();
+        return;
       }
     }
   }
+}
+
   // ---------- 프로그램 행 유틸 ----------
   function nextProgramIndex(container) {
     let m = -1;
@@ -849,7 +1161,7 @@
     row.querySelectorAll('input[name="enroll_start_year"]').forEach(i => i.value = "");
     row.querySelectorAll('input[name="enroll_end_year"]').forEach(i => i.value = "");
     const startSemSel = row.querySelector('select[name="enroll_start_semester"]');
-    if (startSemSel) startSemSel.selectedIndex = 0;   // 첫 옵션(예: 1학기)
+    if (startSemSel) startSemSel.selectedIndex = 0;   // 첫 옵션
     const endSemSel = row.querySelector('select[name="enroll_end_semester"]');
     if (endSemSel) endSemSel.selectedIndex = 0;       // (미입력)
 
@@ -865,10 +1177,9 @@
     });
   }
 
-  // ========= (A) 드롭다운 보완 SHIM: initCustomDropdowns 수정 없이 문제 해결 =========
+  // ========= (A) 드롭다운 보완 SHIM =========
   const progContainer = document.getElementById("program_rows_container");
 
-  // 1) 메뉴 열고 닫기(위임) + 옵션 클릭 시 hidden/라벨 확정 기록
   (function mountDropdownShim(){
     if (!progContainer || progContainer.dataset.dropdownShimBound) return;
     progContainer.dataset.dropdownShimBound = "1";
@@ -904,8 +1215,8 @@
       const val = opt.getAttribute("data-value") ?? "";
       const text = opt.textContent.trim();
 
-      if (hidden) hidden.value = val;          // ✅ 폼 전송용 값 보장
-      if (labelEl) labelEl.textContent = text; // ✅ 라벨 동기화
+      if (hidden) hidden.value = val;
+      if (labelEl) labelEl.textContent = text;
       menu.classList.remove("is-open");
     });
 
@@ -913,25 +1224,29 @@
     document.addEventListener("click", () => closeAll(document), { capture: true });
   })();
 
-  // 2) 행 기본값 주입(시작학기 미기입 경고 방지, 복제 행 편의)
+  // 2) 행 기본값 주입(신규 생성 시)
   function programRowSetDefaults(row, { year, semesterValue, semesterLabel }) {
     const sy = row.querySelector('input[name="enroll_start_year"]');
     const ssSel = row.querySelector('select[name="enroll_start_semester"]');
     if (sy && !String(sy.value || "").trim()) sy.value = String(year);
     if (ssSel && !String(ssSel.value || "").trim()) ssSel.value = semesterValue;
 
-    // 버튼 라벨도 동기화
     const startYearBtn = row.querySelector('.custom-dropdown-trigger[data-target^="enroll_start_year_menu_"]');
-    startYearBtn?.querySelector(".custom-dropdown-label")?.replaceChildren(document.createTextNode(String(year)));
+    startYearBtn?.querySelector(".custom-dropdown-label")?.replaceChildren(
+      document.createTextNode(String(year))
+    );
   }
 
   // ========= (B) 초기 로딩 및 행 추가 바인딩 =========
   initCustomDropdowns(document);
-  initProgramEnrollment(document, { requirementApi: REQUIRE_API });
+  initProgramEnrollment(document, {
+    requirementApi: REQUIRE_API,
+  });
 
   // 첫 행 requirement 자동 로딩(값이 이미 있을 때)
   document.querySelectorAll('.program-select').forEach(sel => {
-    if (sel.value) sel.dispatchEvent(new Event('change', { bubbles: true }));
+  if (sel.dataset.fixed === "1") return;   // 👈 기존 행 스킵
+  if (sel.value) sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
   function wireProgramRow(row) {
@@ -966,9 +1281,13 @@
     const firstRow  = container?.querySelector(".program-row");
     if (firstRow) {
       wireProgramRow(firstRow);
-      const sem0 = `{{ option_map['semester_simple'][0].value if option_map['semester_simple'] else '1학기' }}`;
-      const sem0Label = `{{ option_map['semester_simple'][0].label if option_map['semester_simple'] else '1학기' }}`;
-      programRowSetDefaults(firstRow, { year: CURRENT_YEAR, semesterValue: sem0, semesterLabel: sem0Label });
+
+      // 신규 등록일 때만 default 세팅 (수정 시에는 기존 값 유지)
+      if (!IS_EDIT) {
+        const sem0 = `{{ option_map['semester_simple'][0].value if option_map['semester_simple'] else '1학기' }}`;
+        const sem0Label = `{{ option_map['semester_simple'][0].label if option_map['semester_simple'] else '1학기' }}`;
+        programRowSetDefaults(firstRow, { year: CURRENT_YEAR, semesterValue: sem0, semesterLabel: sem0Label });
+      }
     }
 
     // 프로그램 추가 (+) 버튼
@@ -991,7 +1310,6 @@
         container.appendChild(row);
         wireProgramRow(row);
 
-        // req 목록 로딩을 위해 program select 변경 시 initProgramEnrollment가 먹도록
         if (typeof initProgramEnrollment === "function") {
           initProgramEnrollment(row, { requirementApi: REQUIRE_API });
         }

@@ -354,9 +354,9 @@ class Course(Base):
         passive_deletes=True,
     )
 
-    # 관계: 교육과정 지정 교과목 매핑(M:N via CurriculumCourseMap)
-    curriculum_mappings: Mapped[list["CurriculumCourseMap"]] = relationship(
-        "CurriculumCourseMap",
+    # 관계: 교육과정이수조건 별 지정 교과목 매핑(M:N via CurriculumCourseMap)
+    curriculum_mappings: Mapped[list["RequirementCourseMap"]] = relationship(
+        "RequirementCourseMap",
         back_populates="course",
         cascade="all, delete-orphan",
     )
@@ -399,22 +399,19 @@ class BusinessInitiative(Base):
     specialized_institute: Mapped[str | None] = mapped_column(
         String(150), nullable=True
     )  # 전문기관
-    research_task_name: Mapped[str | None] = mapped_column(
-        String(200), nullable=True
-    )  # 연구과제명
 
     # 사업일정
     start_date: Mapped[dt.date] = mapped_column(Date, nullable=False) #최초 시작일자 !!날짜 선택(캘린더 형식)!!
     end_date: Mapped[dt.date] = mapped_column(Date, nullable=False)# 최종 종료일자 !!날짜 선택(캘린더 형식)!!
 
     # KPI/목표
-    beneficiary_target: Mapped[int | None] = mapped_column(
+    beneficiary_target: Mapped[Integer | None] = mapped_column(
         Float, nullable=True
     )  # 수혜 목표
-    output_target: Mapped[int | None] = mapped_column(
+    output_target: Mapped[Integer | None] = mapped_column(
         Float, nullable=True
     )  # 배출 목표
-    career_linked_target: Mapped[int | None] = mapped_column(
+    career_linked_target: Mapped[Integer | None] = mapped_column(
         Float, nullable=True
     )  # 진로연계 취창업 목표
 
@@ -439,18 +436,15 @@ class BusinessInitiative(Base):
 class CurriculumProgram(Base):
     """
     교과(인증)과정 및 인증제 정의.
-    - 하나의 CurriculumProgram은 여러 ProgramRequirement(이수조건 버전)를 가질 수 있음 (1:N).
-    - 하나의 CurriculumProgram은 여러 학생(StudentCurriculumEnrollment)을 가질 수 있음 (N:M 해소).
-    - CurriculumProgramMap / CurriculumInternshipMap / CurriculumCourseMap 으로
-      비교과 / 인턴십 / 교과목 인정 연결.
     """
 
     __tablename__ = "curriculum_program"
     __table_args__ = (
         UniqueConstraint(
-            "program_type", "course_name", "open_year", name="uq_curriculum_unique"
+            "course_name", name="uq_curriculum_unique"
         ),
-        Index("ix_curriculum_program_name", "program_type"),
+        # program_type 없애서 인덱스 컬럼도 course_name으로 변경
+        Index("ix_curriculum_program_name", "course_name"),
         CheckConstraint(
             "open_year BETWEEN 2000 AND 2100", name="ck_open_year_range"
         ),
@@ -469,81 +463,56 @@ class CurriculumProgram(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
 
-    # 소속 사업단(옵션) : 각 교육과정은 최대 1개의 사업에만 속함
     business_initiative_id: Mapped[int | None] = mapped_column(
         ForeignKey("business_initiative.id", ondelete="SET NULL"),
         nullable=True,
         comment="이 교육과정을 주관하는 사업단 사업 ID",
     )
 
-    # 과정 속성
-    program_type: Mapped[str] = mapped_column(
-        String(30), nullable=False
-    )  # @@등록선택옵션 (인증제/교과인증과정/교과과정)@@
     course_name: Mapped[str] = mapped_column(
         String(200), nullable=False
     )  # 과정명
     degree_type: Mapped[str] = mapped_column(
         String(30), nullable=False
-    )  # 학위 구분 @@등록선택옵션 (학부/대학원/통합)@@
+    )  # 학위 구분
     department_type: Mapped[str] = mapped_column(
         String(50), nullable=False
-    )  # 학과 구분 @@등록선택옵션 (의과대학/공과대학/첨단융합학부/통합)@@
+    )  # 학과 구분
 
-    # 운영 기간
-    open_year: Mapped[int] = mapped_column(Integer, nullable=False)  # 개설연도 !!입력시 2000~2100년도에 대해 선택해서 받을 수 있게, 올해연도 default, 키보드로 입력가능!!
-    open_semester: Mapped[str] = mapped_column(
-        String(20), nullable=False
-    )  # 개설학기 @@등록선택옵션 (1학기/2학기)@@
-    close_year: Mapped[int | None] = mapped_column(
-        Integer, nullable=True
-    )  # 폐지연도 !!입력시 2000~2100년도에 대해 선택해서 받을 수 있게, 올해연도 default, 키보드로 입력가능!!
-    close_semester: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )  # 폐지학기 @@등록선택옵션 (1학기/2학기)@@
+    open_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    open_semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    close_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    close_semester: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
-    # 관계: 사업 ↔ 교육과정 (1:N)
     business_initiative: Mapped["BusinessInitiative"] = relationship(
         "BusinessInitiative",
         back_populates="curriculum_programs",
     )
 
-    # 관계: 교육과정 ↔ 비교과프로그램 (M:N via CurriculumProgramMap)
     program_mappings: Mapped[list["CurriculumProgramMap"]] = relationship(
         "CurriculumProgramMap",
         back_populates="curriculum",
         cascade="all, delete-orphan",
     )
 
-    # 관계: 교육과정 ↔ 인턴십 (M:N via CurriculumInternshipMap)
     internship_mappings: Mapped[list["CurriculumInternshipMap"]] = relationship(
         "CurriculumInternshipMap",
         back_populates="curriculum",
         cascade="all, delete-orphan",
     )
 
-    # 관계: 교육과정 ↔ 교과목 (M:N via CurriculumCourseMap)
-    course_mappings: Mapped[list["CurriculumCourseMap"]] = relationship(
-        "CurriculumCourseMap",
-        back_populates="curriculum",
-        cascade="all, delete-orphan",
-    )
-
-    # 관계: 교육과정 ↔ 학생 (N:M 해소)
     student_enrollments: Mapped[list["StudentCurriculumEnrollment"]] = relationship(
         "StudentCurriculumEnrollment",
         back_populates="curriculum_program",
         cascade="all, delete-orphan",
     )
 
-    # 관계: 교육과정 ↔ 이수조건 (1:N)
     requirements: Mapped[list["ProgramRequirement"]] = relationship(
         "ProgramRequirement",
         back_populates="curriculum",
         cascade="all, delete-orphan",
     )
 
-    # 타임스탬프
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -551,17 +520,12 @@ class CurriculumProgram(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 교육과정 이수조건 (ProgramRequirement)
 # ─────────────────────────────────────────────────────────────────────────────
 class ProgramRequirement(Base):
     """
     교육과정별 이수조건(버전).
-    - 하나의 ProgramRequirement는 정확히 하나의 CurriculumProgram에 속한다 (N:1).
-    - requirement_code (예: 20250001MC)는 생성 후 변경 금지(어플리케이션에서 관리).
-    - 비교과 요구량(환산 점수 합), 인턴십 요구량(환산 점수 합),
-      비교과 유형별 최소참석 횟수까지 포함.
     """
 
     __tablename__ = "program_requirement"
@@ -584,10 +548,7 @@ class ProgramRequirement(Base):
             "total_converted_required >= 0.0",
             name="ck_requirement_total_converted_required_nonneg",
         ),
-        CheckConstraint(
-            "total_internship_required >= 0.0",
-            name="ck_requirement_total_internship_required_nonneg",
-        ),
+
         CheckConstraint(
             "min_ai_med_talks >= 0 AND "
             "min_company_visit >= 0 AND "
@@ -610,7 +571,6 @@ class ProgramRequirement(Base):
         comment="이 이수조건이 속한 교육과정 ID",
     )
 
-    # 고유번호 (예: 20250001MC)
     requirement_code: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
@@ -618,69 +578,51 @@ class ProgramRequirement(Base):
         comment="YYYY + seq(4자리) + college_code(M/E) + degree_code(B/M/D/C...). 생성 후 수정 금지",
     )
 
+    program_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, comment="인증제/교과인증과정/교과과정"
+    )
+
     college_scope: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         comment="적용 기준(대학): '의과대학' / '그 외'",
-    ) # 적용기준(대학) @@등록선택옵션 (의과대학/그 외)@@
+    )
     degree_scope: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
         comment="적용 기준(학위): '학부','석사','박사','대학원생','통합' 등",
-    )# 적용기준(학위) @@등록선택옵션 (학부/석사/박사/대학원생)@@
+    )
     
-    # 교과 학점 요구량
-    required_credit: Mapped[int] = mapped_column(
+    required_credit: Mapped[float] = mapped_column(
         Float,
         nullable=False,
         comment="해당 교육과정 이수에 필요한 교과 학점 요구량",
     )
 
-    # 비교과 환산 점수 누적 최소 요구치
-    total_converted_required: Mapped[int] = mapped_column(
+    total_converted_required: Mapped[float] = mapped_column(
         Float,
         nullable=False,
         comment="비교과(프로그램) 인정 환산 점수 합계 최소 요구치",
     )
 
-    # 인턴십 환산 점수 누적 최소 요구치
-    total_internship_required: Mapped[int] = mapped_column(
-        Float,
-        nullable=False,
-        default=0.0,
-        comment="인턴십(현장실습) 인정 환산 점수 합계 최소 요구치",
-    )
+    # total_internship_required: Mapped[float] = mapped_column(
+    #     Float,
+    #     nullable=False,
+    #     default=0.0,
+    #     comment="인턴십(현장실습) 인정 환산 점수 합계 최소 요구치",
+    # )
 
     # 비교과 프로그램 유형별 최소 참석 횟수
-    min_ai_med_talks: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # SNU AI.MED talks 시리즈
-    min_company_visit: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 기업 견학
-    min_hospital_visit: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 병원 견학
-    min_seminar: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 교육 및 세미나
-    min_exchange_forum: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 성과교류회
-    min_expo: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 박람회
-    min_academic_conf: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 학회
-    min_competition: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 경진대회
-    min_etc: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )  # 기타
+    min_ai_med_talks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_company_visit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_hospital_visit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_seminar: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_exchange_forum: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_expo: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_academic_conf: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_competition: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    min_etc: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    # 역참조
     curriculum: Mapped["CurriculumProgram"] = relationship(
         "CurriculumProgram",
         back_populates="requirements",
@@ -692,7 +634,13 @@ class ProgramRequirement(Base):
         cascade="all, delete-orphan",
     )
 
-    # 타임스탬프
+    # 교육과정 이수조건 ↔ 교과목 매핑
+    course_mappings: Mapped[list["RequirementCourseMap"]] = relationship(
+        "RequirementCourseMap",
+        back_populates="requirement",
+        cascade="all, delete-orphan",
+    )
+
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1312,22 +1260,21 @@ class CurriculumInternshipMap(Base):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 교육과정 ↔ 교과목 매핑 (CurriculumCourseMap)
+# 교육과정 이수조건 ↔ 교과목 매핑 (RequirementCourseMap)
 # !!교과목 입력 단계에서 해당정보도 같이 입력 받을 수 있도록 구성!!
 # ─────────────────────────────────────────────────────────────────────────────
-class CurriculumCourseMap(Base):
+class RequirementCourseMap(Base):
     """
-    CurriculumProgram ↔ Course 매핑.
-    - 이 교육과정에서 '인정되는 교과목' 목록을 관리.
-    - 필수/선택 여부 등 정책을 컬럼으로 둘 수 있음.
-    - 나중에 학생이 수강한 교과목 중 여기 매핑된 것만 모아서 학점 합산 → ProgramRequirement.required_credit 비교.
+    ProgramRequirement ↔ Course 매핑.
+    - 이 이수조건에서 '인정되는 교과목' 목록을 관리.
+    - 나중에 학생이 수강한 교과목 중 여기 매핑된 것만 합산 → ProgramRequirement.required_credit 비교.
     """
 
-    __tablename__ = "curriculum_course_map"
+    __tablename__ = "requirement_course_map"
     __table_args__ = (
-        UniqueConstraint("curriculum_id", "course_code", name="uq_curriculum_course"),
-        Index("ix_curriculum_course_curriculum", "curriculum_id"),
-        Index("ix_curriculum_course_course", "course_code"),
+        UniqueConstraint("requirement_id", "course_code", name="uq_requirement_course"),
+        Index("ix_requirement_course_requirement", "requirement_id"),
+        Index("ix_requirement_course_course", "course_code"),
         CheckConstraint(
             "required_flag IN ('필수','선택')",
             name="ck_curriculum_course_required_flag",
@@ -1336,11 +1283,11 @@ class CurriculumCourseMap(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
 
-    curriculum_id: Mapped[int] = mapped_column(
-        ForeignKey("curriculum_program.id", ondelete="CASCADE"),
+    requirement_id: Mapped[int] = mapped_column(
+        ForeignKey("program_requirement.id", ondelete="CASCADE"),
         nullable=False,
-        comment="해당 교과목이 포함되는 교육과정",
-    ) # 과정 및 프로그램 구분 !!선택할 수 있도록 구성 (등록된 교육과정명들/인턴십/기타/미해당)!!
+        comment="해당 교과목이 포함되는 교육과정 이수조건",
+    )
 
     course_code: Mapped[str] = mapped_column(
         ForeignKey("course.course_code", ondelete="CASCADE"),
@@ -1353,22 +1300,15 @@ class CurriculumCourseMap(Base):
         nullable=False,
         default="선택",
         comment="'필수' / '선택'",
-    ) # 교육과정 필수/선택 @@등록선택옵션 (필수/선택)@@
+    )
 
-        # --- 인정 기간 / 운영 기간 ---
-    initial_year: Mapped[int] = mapped_column(Integer, nullable=False)  # 최초 인정연도 !!입력시 2000~2100년도에 대해 선택해서 받을 수 있게, 올해연도 default, 키보드로 입력가능!!
-    initial_semester: Mapped[str] = mapped_column(
-        String(10), nullable=False
-    )  # 최초 인정학기 @@등록선택옵션 (1학기/2학기/여름/겨울)@@
-    final_year: Mapped[int | None] = mapped_column(
-        Integer, nullable=True
-    )  # 최종 인정연도 !!입력시 2000~2100년도에 대해 선택해서 받을 수 있게, 올해연도 default, 키보드로 입력가능!!
-    final_semester: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
-    )  # 최종 인정학기 @@등록선택옵션 (1학기/2학기/여름/겨울)@@
+    initial_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    initial_semester: Mapped[str] = mapped_column(String(10), nullable=False)
+    final_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_semester: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
-    curriculum: Mapped["CurriculumProgram"] = relationship(
-        "CurriculumProgram",
+    requirement: Mapped["ProgramRequirement"] = relationship(
+        "ProgramRequirement",
         back_populates="course_mappings",
     )
 
@@ -1383,7 +1323,6 @@ class CurriculumCourseMap(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 학생 ↔ 교과목 N:M (수강/이수 기록) StudentCourseEnrollment

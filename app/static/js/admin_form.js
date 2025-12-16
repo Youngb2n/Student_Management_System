@@ -144,16 +144,20 @@ document.addEventListener("keydown", e => {
 });
 
 // ===== show/hide 블록 유틸 (재직자 전형, 휴학이력 등) =====
+const isEditMode = document.querySelector("form.admin-form")?.dataset.editMode === "1";
 export function syncConditionalBlocks() {
   const admissionSel = document.getElementById("admission_type");
-const admissionType = admissionSel?.value || "";
-const admissionText = admissionSel?.options[admissionSel.selectedIndex]?.text || "";
+  const admissionType = admissionSel?.value || "";
+  const admissionText = admissionSel?.options[admissionSel.selectedIndex]?.text || "";
 
-  const leaveFlag      = document.getElementById("leave_of_absence")?.value || "N";
+  const leaveFlag = document.getElementById("leave_of_absence")?.value || "N";
 
-  // 재직자 전형 블록
+  // ----------------------------
+  // 재직자 전형 블록 토글
+  // ----------------------------
   const employedBlock = document.getElementById("employed_block");
-const isEmployed = admissionType.includes("재직") || admissionText.includes("재직");
+  const isEmployed = admissionType.includes("재직") || admissionText.includes("재직");
+
   if (employedBlock) {
     employedBlock.style.display = isEmployed ? "block" : "none";
 
@@ -175,44 +179,74 @@ const isEmployed = admissionType.includes("재직") || admissionText.includes("�
     }
   }
 
-  // 휴학 이력 블록
-  const leaveBlock = document.getElementById("leave_block");
+  // ----------------------------
+  // 휴학 이력 블록 토글
+  // ----------------------------
+  const leaveBlock     = document.getElementById("leave_block");
+  const rowsContainer  = document.getElementById("leave_rows_container");
+
   if (leaveBlock) {
     const isLeave =
       leaveFlag === "Y" ||
       leaveFlag === "휴학" ||
       (typeof leaveFlag === "string" && leaveFlag.toUpperCase() === "LEAVE");
 
+    // ----------------------------
+    // Y일 경우 NEW row 재생성
+    // ----------------------------
+    if (isLeave) {
+      if (rowsContainer) {
+        // 기존 NEW row 제거
+        rowsContainer.querySelectorAll(".leave-history-row").forEach(r => r.remove());
+
+        // NEW row 1개 생성
+        addLeaveRow(new Date().getFullYear());
+      }
+    }
+
+    // 블록 표시/숨기기
     leaveBlock.style.display = isLeave ? "block" : "none";
 
-    // 단일화된 name 기준 (지금은 name="leave_year", "leave_semester")
+    // 입력 비활성화/활성화
     const yearInputs = leaveBlock.querySelectorAll('input[name="leave_year"]');
     const semSelects = leaveBlock.querySelectorAll('select[name="leave_semester"]');
 
     if (!isLeave) {
-      yearInputs.forEach(i => { i.disabled = true; });
-      semSelects.forEach(s => { s.disabled = true; });
+      yearInputs.forEach(i => i.disabled = true);
+      semSelects.forEach(s => s.disabled = true);
     } else {
-      yearInputs.forEach(i => { i.disabled = false; });
-      semSelects.forEach(s => { s.disabled = false; });
+      yearInputs.forEach(i => i.disabled = false);
+      semSelects.forEach(s => s.disabled = false);
+
+      // NEW row가 여러 개 생기지 않도록 보정
+      if (rowsContainer) {
+        const newRows = rowsContainer.querySelectorAll(".leave-new-row");
+        if (newRows.length > 1) {
+          newRows.forEach((row, idx) => {
+            if (idx > 0) row.remove();
+          });
+        }
+      }
     }
   }
 }
 
-// ===== 휴학 이력 row 추가/삭제 =====
+// ===== 휴학 이력 row 추가 (템플릿 구조와 100% 맞춘 버전) =====
 let leaveRowIdx = 1;
+
 export function addLeaveRow(currentYear) {
   const container = document.getElementById("leave_rows_container");
   if (!container) return;
 
   const idx = leaveRowIdx++;
+
   const wrapper = document.createElement("div");
-  wrapper.className = "leave-history-row";
+  wrapper.className = "leave-history-row leave-new-row";  // ← 템플릿과 동일하게 수정
 
   wrapper.innerHTML = `
     <div class="field inline-mini">
-      <label>휴학년도</label>
-      <div class="custom-dropdown-wrapper miniwidth">
+      <label class="field-label">휴학년도</label>
+      <div class="custom-dropdown-wrapper">
         <button type="button"
                 class="custom-dropdown-trigger"
                 data-target="leave_year_dropdown_${idx}">
@@ -221,21 +255,20 @@ export function addLeaveRow(currentYear) {
         </button>
 
         <div class="custom-dropdown-menu" id="leave_year_dropdown_${idx}">
-          ${Array.from({length:101}, (_,i)=>2000+i).map(y=>`
-            <div class="custom-dropdown-option" data-value="${y}">${y}</div>
-          `).join("")}
+          ${Array.from({ length: 101 }, (_, i) => 2000 + i)
+            .map(y => `<div class="custom-dropdown-option" data-value="${y}">${y}</div>`)
+            .join("")}
         </div>
 
         <input type="hidden"
                name="leave_year"
-               value="${currentYear}"
-               class="leave_year_hidden" />
+               value="${currentYear}">
       </div>
     </div>
 
     <div class="field inline-mini">
-      <label>휴학학기</label>
-      <select name="leave_semester">
+      <label class="field-label">휴학학기</label>
+      <select class="input-control" name="leave_semester">
         <option value="1학기">1학기</option>
         <option value="2학기">2학기</option>
         <option value="여름계절">여름계절</option>
@@ -243,30 +276,48 @@ export function addLeaveRow(currentYear) {
       </select>
     </div>
 
-    <button type="button" class="btn-ghost-danger btn-leave-remove">🗑 삭제</button>
+    <button type="button"
+            class="btn-leave-remove btn-ghost-danger">
+      🗑 삭제
+    </button>
   `;
 
   container.appendChild(wrapper);
   initCustomDropdowns(wrapper);
 }
 
+
+// ===== 삭제 로직 (기존 구조 그대로 유지하되 NEW row만 삭제 가능) =====
 export function bindLeaveRows(currentYear) {
   const addBtn = document.getElementById("btn_leave_add");
   const rowsContainer = document.getElementById("leave_rows_container");
-  if (addBtn) {
+
+  if (addBtn && !addBtn.dataset.bound) {
+    addBtn.dataset.bound = "1";
     addBtn.addEventListener("click", () => addLeaveRow(currentYear));
   }
-  if (rowsContainer) {
+
+  if (rowsContainer && !rowsContainer.dataset.bound) {
+    rowsContainer.dataset.bound = "1";
     rowsContainer.addEventListener("click", e => {
       if (e.target.classList.contains("btn-leave-remove")) {
+        
+        // 기존 이력 row (existing)는 삭제 안됨
         const row = e.target.closest(".leave-history-row");
-        if (row && rowsContainer.querySelectorAll(".leave-history-row").length > 1) {
+        if (!row) return;
+
+        if (!row.classList.contains("leave-new-row")) return;
+
+        // NEW row가 여러개일 때만 삭제 허용
+        const newRows = rowsContainer.querySelectorAll(".leave-new-row");
+        if (newRows.length > 1) {
           row.remove();
         }
       }
     });
   }
 }
+
 
 /* ============================
    교육과정 이수조건 행 추가/삭제
@@ -284,7 +335,9 @@ export function initCurriculumRequirements() {
 
       const clone = firstCard.cloneNode(true);
       clone.querySelectorAll("input").forEach(i => (i.value = ""));
-      clone.querySelectorAll("select").forEach(s => (s.selectedIndex = 0));
+      if (!isEditMode) {
+        clone.querySelectorAll("select").forEach(s => (s.selectedIndex = 0));
+      }
       const anchor = addBtn.closest(".form-actions") || addBtn;
       container.insertBefore(clone, anchor);
       // container.insertBefore(clone, addBtn);
@@ -443,33 +496,34 @@ export function resetFormStateToDefault(currentYear) {
 const form = document.querySelector("form.admin-form");
 if (form) {
   form.addEventListener("submit", () => {
-    // ===== 교육과정 매핑 카드들 처리 =====
+
+    // ===== 기존 로직 (절대 삭제 X) =====
     const cards = form.querySelectorAll(".curriculum-map-card");
     cards.forEach(card => {
       const finalYearInput     = card.querySelector('input[name="final_year"]');
       const finalSemesterInput = card.querySelector('select[name="final_semester"]');
 
-      // final_year가 빈 문자열이면 → final_year / final_semester 둘 다 안보내기
       if (finalYearInput && finalYearInput.value.trim() === "") {
         finalYearInput.disabled = true;
         if (finalSemesterInput) {
           finalSemesterInput.disabled = true;
         }
       } else {
-        // final_year는 있는데 final_semester가 빈 값이면 => final_semester도 disable (DB constraint 피하려면 연도만으로 종료로 판단하거나, 그냥 NULL로 보내는 게 더 맞으면 여기서 disable)
         if (finalSemesterInput && finalSemesterInput.value.trim() === "") {
           finalSemesterInput.disabled = true;
         }
       }
-
-      // initial_year 초기값 비어있으면 안 되니까 기본적으로 required 유지
-      // (initial_year/initial_semester은 필수니까 따로 손 안 댐)
     });
 
-    // 이 아래에서 너가 이미 넣어둔 개설/폐지 연도/학기 무효화 로직(교과목 쪽엔 없을 수도 있지만)
-    // 그리고 정수 필드 비어있으면 "0" 넣는 로직 등도 같이 들어갈 수 있어.
+    // ===== 🔥 PATCH (이 한 블록만 추가) =====
+    form
+      .querySelectorAll('input[type="hidden"]')
+      .forEach(h => {
+        h.disabled = false;
+      });
   });
 }
+
 
 export function initNationalityInlineSwap() {
   const sel = document.getElementById("nationality_select");
@@ -536,25 +590,51 @@ export function initProgramEnrollment(root, { requirementApi }) {
     }
   }
 
+  // 이수조건 옵션 채우기 + 기존 값 유지
   async function fillRequirementOptions(row, programId) {
     const select = row.querySelector(".requirement-select");
     if (!select) return;
 
+    // 🔹 지금 셀렉트에 들어있는 값(= 기존 requirement_id)을 먼저 기억
+    const previous =
+      select.dataset.current ||   // 혹시 템플릿에서 넣어줬다면 우선 사용
+      select.value ||            // 없으면 현재 value 사용
+      "";
+
     select.innerHTML = `<option value="">불러오는 중...</option>`;
+
     try {
       const items = await fetchRequirements(programId);
       if (!items.length) {
         select.innerHTML = `<option value="">등록된 이수조건이 없습니다</option>`;
         return;
       }
+
+      // 옵션 채우기 (selected 속성은 일단 안 줌)
       const opts = ['<option value="">선택</option>']
-        .concat(items.map(it => `<option value="${it.id}">${it.requirement_code || it.id}</option>`));
+        .concat(
+          items.map(it =>
+            `<option value="${it.id}">${it.requirement_code || it.id}</option>`
+          )
+        );
       select.innerHTML = opts.join("");
+
+      // 🔹 기존 값이 있으면 다시 선택
+      if (previous) {
+        select.value = String(previous);
+      }
+
+      // 수정 모드에서는 선택 잠그기
+      if (isEditMode) {
+        select.disabled = true;
+      }
     } catch (err) {
       console.error(err);
       select.innerHTML = `<option value="">불러오기 실패</option>`;
     }
   }
+
+
 
   function bindRow(row) {
     // 초깃값에 따라 이수조건 필드 표시 상태 정리
@@ -629,13 +709,15 @@ export function initProgramEnrollment(root, { requirementApi }) {
 
       // 값 초기화
       clone.querySelectorAll("select,input").forEach(el => {
-        if (el.name === "curriculum_program_id") el.value = "";
-        if (el.name === "requirement_id") el.value = "";
+        if (!isEditMode) {
+          if (el.name === "curriculum_program_id") el.value = "";
+          if (el.name === "requirement_id") el.value = "";
+        }
+        // 시작학기/종료학기는 수정 가능하므로 reset 가능
         if (el.name === "enroll_start_year") el.value = "";
         if (el.name === "enroll_start_semester") el.value = "";
         if (el.name === "enroll_end_year") el.value = "";
         if (el.name === "enroll_end_semester") el.value = "";
-        if (el.name === "enroll_is_active") el.value = "Y";
       });
       
       // ★★★ ID 재번호: _menu_0 → _menu_{idx}
@@ -682,7 +764,6 @@ export function initProgramEnrollment(root, { requirementApi }) {
       const year = new Date().getFullYear();
       const semVal = "{{ option_map['semester_simple'][0].value if option_map['semester_simple'] else '1학기' }}";
       const semLabel = "{{ option_map['semester_simple'][0].label if option_map['semester_simple'] else '1학기' }}";
-
       const sy = clone.querySelector('input[name="enroll_start_year"]');
       const ss = clone.querySelector('input[name="enroll_start_semester"]');
       if (sy && !sy.value) sy.value = String(year);

@@ -7,6 +7,7 @@
     <h1 class="section-card__title" style="margin-right:auto;">학생 조회</h1>
 
     <div class="toolbar" style="display:flex;align-items:center;gap:.5rem;">
+      <button id="btn-download" class="btn">엑셀 다운로드</button>
       <button id="btn-refresh" class="btn">새로고침</button>
       <label for="page-size" class="text-dim">페이지 당</label>
       <select id="page-size" class="field-input" style="width:96px;">
@@ -18,7 +19,9 @@
     </div>
   </header>
 
-  <div id="students-table" style="margin-top:.75rem;"></div>
+  <div class="table-scroll-wrapper" style="margin-top:.75rem;">
+  <div id="students-table"></div>
+  </div>
 </section>
 
 <!-- 상세 모달 -->
@@ -72,6 +75,7 @@
 <!-- Tabulator CDN -->
 <link href="https://unpkg.com/tabulator-tables@6.3.0/dist/css/tabulator.min.css" rel="stylesheet">
 <script src="https://unpkg.com/tabulator-tables@6.3.0/dist/js/tabulator.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -120,7 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ========= 학생 목록 (GET & 응답 정규화) =========
   const studentsTable = new Tabulator("#students-table", {
     height: "70vh",
-    layout: "fitDataStretch",
+    layout: "fitData",
     placeholder: "데이터가 없습니다.",
     ajaxURL: "/api/tabulator/students",   // 기존 엔드포인트 유지
     ajaxConfig: "GET",                     // ← 422 방지: GET로 전환
@@ -136,38 +140,83 @@ document.addEventListener('DOMContentLoaded', () => {
     paginationDataSent:   { "page": "page", "size": "size" },
     paginationDataReceived:{ "last_page": "last_page", "data": "data" },
     columns: [
-      {title:"액션", field:"id", width:110, hozAlign:"center", headerSort:false, formatter:(cell)=>{
-        const row = cell.getRow().getData();
-        return `<button class="btn small" data-open="${row.id}" data-no="${row.student_no||''}">상세</button>`;
+      {
+        title:"액션",
+        field:"id",
+        width:150,                 
+        hozAlign:"center",
+        headerSort:false,
+        formatter:(cell)=>{
+          const row = cell.getRow().getData();
+          const id = row.id;
+          const sno = row.student_no || "";
+          return `
+            <button class="btn small" data-open="${id}" data-no="${sno}">상세</button>
+            <button class="btn small" data-edit="${id}" data-no="${sno}" style="margin-left:4px;">수정</button>
+      `;
       }},
       {title:"학번", field:"student_no", width:130, headerFilter:"input"},
       {title:"이름", field:"name", width:120, headerFilter:"input"},
+      {title:"영문명", field:"name_en", width:120, headerFilter:"input"},
+
+      {title:"생년월일", field:"birthdate", width:110, headerFilter:"input"},
+      {title:"국적", field:"nationality", width:90, headerFilter:"input"},
+      {title:"외국인등록번호", field:"foreigner_reg_no", width:150, headerFilter:"input"},
+
+      {title:"휴대폰", field:"mobile_phone_num", width:130, headerFilter:"input"},
+      {title:"유선전화", field:"phone_num", width:120, headerFilter:"input"},
+
       {title:"학위", field:"degree", width:90, headerFilter:"input"},
       {title:"단과대", field:"college", width:120, headerFilter:"input"},
+      {title:"협동과정", field:"collaborative_program", width:120, headerFilter:"input"},
       {title:"학과", field:"department", width:140, headerFilter:"input"},
       {title:"전공", field:"major", minWidth:140, headerFilter:"input"},
-      {title:"입학년도", field:"admission_year", hozAlign:"center", width:100, headerFilter:"number"},
-      {title:"학기", field:"admission_term", hozAlign:"center", width:80, headerFilter:"input"},
+
+      {title:"입학년도", field:"admission_year", hozAlign:"center", width:100, headerFilter:"input"},
+      {title:"입학학기", field:"admission_term", hozAlign:"center", width:90, headerFilter:"input"},
+      {title:"입학전형", field:"admission_type", width:120, headerFilter:"input"},
+
       {title:"학적상태", field:"academic_status", width:110, headerFilter:"input"},
-      {title:"휴학", field:"leave_of_absence", width:70, hozAlign:"center"},
-      {title:"SNU 메일", field:"email_snu", minWidth:180},
-      {title:"기타 메일", field:"email_other", minWidth:180},
-      {title:"연구자ID", field:"researcher_id", width:120},
-      {title:"지도교수", field:"advisor_name", width:120},
-      {title:"공동지도", field:"supervisor_name", width:120},
-      {title:"수정일", field:"updated_at", hozAlign:"center", width:120},
+      {title:"휴학", field:"leave_of_absence", width:70, hozAlign:"center", headerFilter:"input"},
+
+      {title:"지도교수", field:"advisor_name", width:120, headerFilter:"input"},
+      {title:"공동지도", field:"supervisor_name", width:120, headerFilter:"input"},
+
+      {title:"SNU 메일", field:"email_snu", minWidth:200, headerFilter:"input"},
+      {title:"기타 메일", field:"email_other", minWidth:200, headerFilter:"input"},
+
+      {title:"연구자ID", field:"researcher_id", width:120, headerFilter:"input"},
+      {title:"근무지", field:"workplace", width:160, headerFilter:"input"},
+
+      {title:"이전학위", field:"previous_degree", width:120, headerFilter:"input"},
+      {title:"이전전공", field:"previous_major", width:120, headerFilter:"input"},
+      {title:"취득연도", field:"previous_degree_year", width:100, headerFilter:"input"},
+      {title:"출신대학", field:"previous_institution", width:160, headerFilter:"input"},
+
+      {title:"수정일", field:"updated_at", hozAlign:"center", width:140, headerFilter:"input"},
     ],
     rowFormatter(row){
-      const el = row.getElement();
-      el.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-open]');
-        if (btn){
-          const sid = Number(btn.getAttribute('data-open'));
-          const sno = btn.getAttribute('data-no') || '';
-          openStudentDetail(sid, sno);
-        }
-      });
-    },
+    const el = row.getElement();
+    el.addEventListener('click', (e) => {
+      // ✅ 상세 버튼
+      const openBtn = e.target.closest('[data-open]');
+      if (openBtn){
+        const sid = Number(openBtn.getAttribute('data-open'));
+        const sno = openBtn.getAttribute('data-no') || '';
+        openStudentDetail(sid, sno);
+        return;
+      }
+
+      // ✅ 수정 버튼 (이게 새로 추가되는 부분)
+      const editBtn = e.target.closest('[data-edit]');
+      if (editBtn){
+        const sid = Number(editBtn.getAttribute('data-edit'));
+        location.href = `/admin/register/student?edit_id=${sid}`;
+        return;
+      }
+  });
+},
+
   });
 
   PAGE_SIZE_SELECT.addEventListener("change", () => {
@@ -175,7 +224,17 @@ document.addEventListener('DOMContentLoaded', () => {
     studentsTable.setPageSize(size);
     studentsTable.setPage(1);
   });
-  BTN_REFRESH.addEventListener("click", () => studentsTable.replaceData());
+  BTN_REFRESH.addEventListener("click", () => {
+  studentsTable.replaceData("/api/tabulator/students"); 
+  });
+  const BTN_DOWNLOAD = document.getElementById("btn-download");
+  if (BTN_DOWNLOAD) {
+    BTN_DOWNLOAD.addEventListener("click", () => {
+      studentsTable.download("xlsx", "students.xlsx", {
+        sheetName: "Students",
+      });
+    });
+  }
 
   // ========= 상세 개요 =========
   async function loadStudentOverview(studentId){
@@ -187,6 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ]);
     const d = Array.isArray(data) ? (data[0]||{}) : data;
 
+    
     TITLE.textContent = d.name || d.student?.name || '(무명)';
     SUBTITLE.textContent = [
       d.student_no || d.student?.student_no || '',
@@ -196,18 +256,58 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const item = (label, val) => `<div>${label}: <b>${fmt(val)}</b></div>`;
     OV.innerHTML = [
+      // ── 기본 신상 ─────────────────
       item('학번', d.student_no ?? d.student?.student_no),
-      item('학위', d.degree ?? d.student?.degree),
-      item('단과대', d.college ?? d.student?.college),
+      item('이름', d.name ?? d.student?.name),
+      item('영문명', d.name_en ?? d.student?.name_en),
+      item('생년월일', d.birthdate ?? d.student?.birthdate),
+      item('국적', d.nationality ?? d.student?.nationality),
+      item('외국인등록번호', d.foreigner_reg_no ?? d.student?.foreigner_reg_no),
+
+      // ── 연락처 ─────────────────
+      item('SNU 이메일', d.email_snu ?? d.student?.email_snu),
+      item('기타 이메일', d.email_other ?? d.student?.email_other),
+      item('휴대폰', d.mobile_phone_num ?? d.student?.mobile_phone_num),
+      item('유선전화', d.phone_num ?? d.student?.phone_num),
+
+      // ── 학적 / 소속 ─────────────────
+      item('학위과정', d.degree ?? d.student?.degree),
+      item('단과대학', d.college ?? d.student?.college),
+      item('협동과정', d.collaborative_program ?? d.student?.collaborative_program),
       item('학과', d.department ?? d.student?.department),
       item('전공', d.major ?? d.student?.major),
-      item('입학', [d.admission_year ?? d.student?.admission_year, d.admission_term ?? d.student?.admission_term].filter(Boolean).join(' ')),
+
+      item(
+        '입학정보',
+        [
+          d.admission_year ?? d.student?.admission_year,
+          d.admission_term ?? d.student?.admission_term
+        ].filter(Boolean).join(' ')
+      ),
+
+      item('입학전형', d.admission_type ?? d.student?.admission_type),
+      item('근무지', d.workplace ?? d.student?.workplace),
+
       item('학적상태', d.academic_status ?? d.student?.academic_status),
+      item('휴학여부', d.leave_of_absence ?? d.student?.leave_of_absence),
+
+      // ── 지도교수 ─────────────────
       item('지도교수', d.advisor_name ?? d.student?.advisor_name),
-      item('공동지도', d.supervisor_name ?? d.student?.supervisor_name),
-      item('SNU 메일', d.email_snu ?? d.student?.email_snu),
-      item('기타 메일', d.email_other ?? d.student?.email_other),
-      `<div style="grid-column:1/-1;">수정일: <b>${fmt(d.updated_at ?? d.student?.updated_at)}</b></div>`
+      item('공동지도교수', d.supervisor_name ?? d.student?.supervisor_name),
+
+      // ── 이전 학위 ─────────────────
+      item('이전 학위', d.previous_degree ?? d.student?.previous_degree),
+      item('이전 전공', d.previous_major ?? d.student?.previous_major),
+      item('취득연도', d.previous_degree_year ?? d.student?.previous_degree_year),
+      item('출신대학', d.previous_institution ?? d.student?.previous_institution),
+
+      // ── 하단 메타 (전체폭) ──────────
+      `<div style="grid-column:1/-1;">
+        연구자 ID: <b>${fmt(d.researcher_id ?? d.student?.researcher_id)}</b>
+      </div>`,
+      `<div style="grid-column:1/-1;">
+        수정일: <b>${fmt(d.updated_at ?? d.student?.updated_at)}</b>
+      </div>`
     ].join('');
   }
 
@@ -227,7 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
   BTN_CLOSE.addEventListener('click', () => { MODAL.style.display = 'none'; });
   BTN_EDIT.addEventListener('click', () => {
     if (!currentStudent.id) return;
-    location.href = `/admin/register/student?edit=${encodeURIComponent(currentStudent.id)}`;
+    location.href = `/admin/register/student?edit_id=${encodeURIComponent(currentStudent.id)}`;
   });
 
   // ========= 탭 전환 =========
